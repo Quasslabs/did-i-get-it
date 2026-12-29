@@ -1,4 +1,10 @@
 {
+  // Settings each environment needs, with "aws amplifygen3 var set NAME VALUE -e ENV":
+  //   PASTING             "on" to accept text. Anything else keeps it off.
+  //   SITE_ORIGIN         the environment's own address, such as https://example.amplify.app
+  //   CHECKS_PER_DAY      whole checks a day for everyone, 200 if not set
+  //   CHECKS_PER_VISITOR  whole checks a day for one visitor, 20 if not set
+  // The model comes from the Bedrock connection.
   "name": "did-i-get-it",
   "env": {
     "production": {},

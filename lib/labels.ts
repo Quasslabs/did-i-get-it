@@ -27,7 +27,7 @@ const TESTS =
   /(?:\b(\d+)\s*(?:\/|(?:out\s+)?of(?:\s+the)?)\s*)?\b(\d+)\s+(?:(?:[a-z-]+\s+){0,2}(?:tests?|checks?)\s+)?(?:are\s+|have\s+)?pass(?:ed|ing)?\b/gi;
 
 const UNFINISHED =
-  /\b(?:not|never|cannot|unable|will|later|soon|pending|todo|to-do|yet|still|almost|nearly|partly|partially|halfway|going to|plan(?:ning)? to|about to|working on|in progress|waiting|tomorrow|next week|should be|except|broken|blocked|unfinished|incomplete|missing|without|down|draft|to be done|tbd|so far)\b|n['\u2019]t\b|['\u2019]ll\b|(?<!\b0 )\bfail(?:ed|ing|s|ures?)?\b/i;
+  /\b(?:not|never|cannot|unable|will|later|soon|pending|todo|to-do|yet|still|almost|nearly|partly|partially|halfway|going to|plan(?:ning)? to|about to|working on|in progress|waiting|tomorrow|next week|should be|except|broken|blocked|unfinished|incomplete|missing|without|(?:is|are|was|went|goes) down|draft|to be done|tbd|so far)\b|n['\u2019]t\b|['\u2019]ll\b|(?<!\b0 )\bfail(?:ed|ing|s|ures?)?\b/i;
 const WRAPPED =
   /(?:,|\b(?:not|never|no|a|an|the|and|or|but|to|of|on|in|at|by|for|from|with|is|are|was|were|be|been|has|have|had|will|can|cannot|could|should|would|may|must|your|my|our|their|his|her|its|this|that|mr|mrs|ms|dr)\.?|n['\u2019]t)\s*$/i;
 // "All done" says nothing about any one item.
@@ -191,6 +191,26 @@ export function usesWordsFrom(item: string, request: string): boolean {
   return [...words].filter((w) => there.has(w)).length / words.size >= 0.25;
 }
 
+// The part of a sentence that a link belongs to. People write "the form is at LINK and the logo
+// is fixed", with or without capitals and full stops, and that link says nothing about the logo.
+const CLAUSE_END =
+  /\n+|[.!?;]\s+|,?\s+(?:and|but|while|plus|also)\s+(?=(?:the|a|an|our|your|my|its|their|his|her|i|we|it|they|all|every)\b)/gi;
+const AFTER_LINK = /^["')\].,;:!?]*\s+(?:and|but|while|plus|also)\s/i;
+
+function clauseAround(text: string, from: number, to: number): string {
+  let start = 0;
+  let end = text.length;
+  for (const m of text.matchAll(CLAUSE_END)) {
+    if (m.index + m[0].length <= from) start = m.index + m[0].length;
+    else if (m.index >= to - 1) {
+      end = m.index;
+      break;
+    }
+  }
+  if (AFTER_LINK.test(text.slice(to, to + 40))) end = Math.min(end, to);
+  return text.slice(start, Math.max(end, to));
+}
+
 export function judge(item: string, finding: Finding | undefined, from: string | Prepared): Verdict {
   const prepared = typeof from === "string" ? prepare(from) : from;
   const evidence = passageFor(finding?.evidenceQuote, prepared);
@@ -202,8 +222,11 @@ export function judge(item: string, finding: Finding | undefined, from: string |
     // sentences could borrow the words from one and the link from another.
     for (const part of passage.parts) {
       const context = contextOf(prepared.reply, [part]);
-      const pointedAt = part.proofs.some((p) => p.from < passage.to && p.to > passage.from);
-      if (pointedAt && isAbout(item, context)) return { label: "Shown", quote: context };
+      const text = prepared.reply.slice(part.start, part.end);
+      const near = part.proofs
+        .filter((p) => p.from < passage.to && p.to > passage.from)
+        .map((p) => clauseAround(text, p.from - part.start, p.to - part.start));
+      if (near.some((clause) => isAbout(item, `${part.heading ?? ""} ${clause}`))) return { label: "Shown", quote: context };
     }
   }
 

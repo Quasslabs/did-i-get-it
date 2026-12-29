@@ -15,7 +15,7 @@ function list(parts: string[]): string {
 }
 
 // One line a person can paste into a message. Written by rules, not by the model.
-export function updateLine(items: Counted[], reported: boolean): string {
+export function updateLine(items: Counted[], reported: boolean, yours = true): string {
   const total = items.length;
   const asked = `You asked for ${total} ${total === 1 ? "thing" : "things"}.`;
   if (!reported && !items.some((i) => i.checked)) return `${asked} No reply has been read yet.`;
@@ -23,7 +23,9 @@ export function updateLine(items: Counted[], reported: boolean): string {
   const checked = items.filter((i) => i.checked).length;
   const say = (n: number, one: string, many: string) => (n === 0 ? [] : [`${n} ${n === 1 ? one : many}`]);
   const parts = [
-    ...(checked ? [`you checked ${checked} yourself`] : []),
+    // On a shared copy "you" is somebody else, so it says only what happened.
+    ...(yours && checked ? [`you checked ${checked} yourself`] : []),
+    ...(yours ? [] : say(checked, "was ticked by hand", "were ticked by hand")),
     ...say(count("Shown"), "has something to look at", "have something to look at"),
     ...say(count("Only claimed"), "is only claimed", "are only claimed"),
     ...say(count("Not finished"), "is not finished", "are not finished"),

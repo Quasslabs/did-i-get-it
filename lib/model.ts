@@ -63,7 +63,7 @@ Return one finding for every item.`;
 
 // Any dot with something on both sides, any @ and any //. Our advice never needs one, and a
 // planted request could use one to send people to a bad address.
-const LOOKS_LIKE_ADDRESS = /[^\s.]\.[^\s.]|[@\uFF20]|\/\/|[\u3002\uFF0E]/u;
+const LOOKS_LIKE_ADDRESS = /[^\s.]\.[^\s.]|\s\.\p{L}|\bdot\b|@|\/\/|\u3002/iu;
 const FALLBACK_CHECK = "Ask to be shown this, and try it yourself.";
 const clean = (text: string | null | undefined, max: number) => (text ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
@@ -139,7 +139,7 @@ export function bedrockModel(send?: Send, modelId = MODEL_ID, usage?: Usage): Mo
           text: clean(item.text, 300),
           // This text is shown as our advice, so a link planted in the request must not survive.
           howToCheck:
-            !tip || LOOKS_LIKE_ADDRESS.test(tip) ? FALLBACK_CHECK : tip,
+            !tip || LOOKS_LIKE_ADDRESS.test(tip.normalize("NFKC")) ? FALLBACK_CHECK : tip,
         };
       });
     },

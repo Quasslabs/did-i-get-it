@@ -35,15 +35,21 @@ export const bearer = (request: Request) =>
 // One home gets a whole block of IPv6 addresses, so the first four groups stand for all of them.
 export function visitorOf(headers: Headers): string {
   const last = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() ?? "";
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(last)?.[1];
-  if (mapped) return mapped;
-  if (isIPv4(last)) return last;
-  if (!isIPv6(last)) return "unknown";
-  const [head, tail] = last.toLowerCase().split("%")[0].split("::");
+  // Some proxies add a port: 1.2.3.4:5678 or [2001:db8::1]:5678.
+  const bare = /^\[([^\]]+)\](?::\d+)?$/.exec(last)?.[1] ?? /^(\d+\.\d+\.\d+\.\d+):\d+$/.exec(last)?.[1] ?? last;
+  const address = bare.split("%")[0];
+  if (isIPv4(address)) return address;
+  if (!isIPv6(address)) return "unknown";
+  // The URL parser writes every form of an IPv6 address the same way.
+  const [head, tail] = new URL(`http://[${address}]`).hostname.slice(1, -1).split("::");
   const front = head ? head.split(":") : [];
   const back = tail ? tail.split(":") : [];
-  const all = tail === undefined ? front : [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back];
-  return `${all.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+  const all = [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back];
+  if (all.slice(0, 5).every((g) => g === "0") && all[5] === "ffff") {
+    const n = [all[6], all[7]].map((g) => parseInt(g, 16));
+    return `${n[0] >> 8}.${n[0] & 255}.${n[1] >> 8}.${n[1] & 255}`;
+  }
+  return `${all.slice(0, 4).join(":")}::/64`;
 }
 
 export async function answer(work: () => Promise<unknown>): Promise<Response> {

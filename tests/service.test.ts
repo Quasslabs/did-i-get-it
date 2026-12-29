@@ -255,3 +255,16 @@ test("the public data API can reach none of the tables", async () => {
   for (const r of rows) assert.deepEqual([r.relrowsecurity, r.relacl], [true, null], String(r.relname));
   assert.equal((await db.query("select * from pg_policies where schemaname = 'public'")).length, 0);
 });
+
+test("second review M7: a shared copy never says 'you' about somebody else's tick", async () => {
+  const { service } = await setup();
+  const { key } = await service.startForPerson("x", "v");
+  await service.setChecked(key, 1, true, SEEN);
+  const { keys, update } = await service.read(key);
+  assert.match(update, /You checked 1 yourself/);
+  for (const other of [keys!.view, keys!.agent]) {
+    const shared = (await service.read(other)).update;
+    assert.match(shared, /1 was ticked by hand/);
+    assert.doesNotMatch(shared, /you checked/i);
+  }
+});

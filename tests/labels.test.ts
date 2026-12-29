@@ -171,3 +171,25 @@ test("review L7: Shown needs the model to say it is done, and more words count a
     assert.equal(see(FORM, text, text).label, "Only claimed", text);
   }
 });
+
+test("second review M2: a link belongs to its own clause, however the reply is written", () => {
+  const logo = "Make the logo link to the home page";
+  for (const reply of [
+    "contact form is live at https://example.com/contact. the logo links to the home page.",
+    "contact form: https://example.com/contact\nlogo links to the home page",
+    "Contact form: https://example.com/contact; the logo links to the home page.",
+    "The contact form is live at https://example.com/contact, and the logo links to the home page.",
+    "The contact form is live at https://example.com/contact and logo links to the home page.",
+    "The logo links to the home page and the contact form is live at https://example.com/contact",
+    "the logo links to the home page. the contact form is at https://example.com/contact",
+  ]) {
+    assert.equal(see(logo, reply, reply, reply).label, "Only claimed", reply);
+    assert.equal(see(FORM, reply, reply, reply).label, "Shown", reply);
+  }
+});
+
+test("second review N5: an ordinary 'down' is not bad news", () => {
+  const reply = "The drop-down menu is live at https://example.com/menu";
+  assert.equal(see("Add a drop-down menu", reply, reply).label, "Shown");
+  assert.equal(see("Add a drop-down menu", "The menu at https://example.com/menu is down", "The menu at https://example.com/menu is down").label, "Only claimed");
+});

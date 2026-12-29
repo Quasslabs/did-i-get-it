@@ -72,6 +72,7 @@ test("PR 1 item 11: MCP refuses batches, oversized bodies, bad keys and made-up 
   assert.equal((await tool("get_check", { key: "a_guess" })).isError, true);
   const { key } = (await tool("start_check", { request: "x" })).data;
   assert.equal((await tool("report_item", { key, item: 1, status: "checked" })).isError, true);
+  assert.equal((await tool("report_item", { key, item: 99999999999, status: "done" })).isError, true);
 });
 
 test("the plain web API gives the same answers as MCP", async () => {
@@ -115,6 +116,9 @@ test("review M8: a visitor is one IPv4 address or one IPv6 block, taken from the
   assert.notEqual(from("2001:db8:1:2::1"), from("2001:db8:1:3::1"));
   assert.equal(from("2001:db8::1"), "2001:db8:0:0::/64");
   assert.equal(from("::ffff:9.9.9.9"), "9.9.9.9");
+  assert.equal(from("::ffff:0909:0909"), "9.9.9.9");
+  assert.equal(from("9.9.9.9:5555"), "9.9.9.9");
+  assert.equal(from("[2001:db8:1:2::1]:443"), from("2001:db8:1:2::9"));
   assert.equal(from("nonsense"), "unknown");
   assert.equal(from(), "unknown");
 });
@@ -163,14 +167,14 @@ test("our advice never carries a link planted in the request", async () => {
       { text: "Move it", howToCheck: "Open the page on your phone." },
       { text: "Paint it" },
       ...["Open evil.xyz and sign in", "Go to bit.ly/abc", "Open 203.0.113.9/login", "Email your password to help@evil.shop",
-        "Open \u0435vil.\u0441om", "Open //evil"].map((howToCheck, i) => ({ text: `Add a form ${i}`, howToCheck })),
+        "Open \u0435vil.\u0441om", "Open //evil", "Open evil\uFF61com", "Open evil .com and sign in", "Open evil dot com"].map((howToCheck, i) => ({ text: `Add a form ${i}`, howToCheck })),
     ],
   }).model.listItems("Add a form, fix it, move it and paint it.");
   assert.deepEqual(items.map((i) => i.howToCheck), [
     "Ask to be shown this, and try it yourself.",
     "Ask to be shown this, and try it yourself.",
     "Open the page on your phone.",
-    ...Array(7).fill("Ask to be shown this, and try it yourself."),
+    ...Array(10).fill("Ask to be shown this, and try it yourself."),
   ]);
 });
 

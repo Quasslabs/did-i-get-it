@@ -5,6 +5,8 @@ import { LIMITS } from "./limits.ts";
 import type { Model } from "./model.ts";
 import { followUp, updateLine } from "./words.ts";
 
+// CHECKS_PER_DAY and CHECKS_PER_VISITOR count whole checks, a request and one reply. They are
+// kept as readings, two for each check, so 200 checks a day is 400 readings however they are used.
 export type Settings = { pasting: boolean; checksPerDay: number; checksPerVisitor: number };
 
 export function settingsFromEnv(env: Record<string, string | undefined> = process.env): Settings {
@@ -187,7 +189,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       createdAt: new Date(row.created_at).toISOString(),
       expiresAt: new Date(row.expires_at).toISOString(),
       finished: row.finished_at !== null,
-      update: updateLine(items, reported),
+      update: updateLine(items, reported, role === "person"),
       items,
       canCheck: role === "person",
       canDelete: role === "person" || (role === "viewer" && row.started_by === "ai"),
@@ -307,7 +309,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       const { role, row } = await find(key);
       if (role !== "person") throw new ServiceError(403, "Only the person who started this check can do that.");
       const { label, quote, note } = (seen ?? {}) as { label?: unknown; quote?: unknown; note?: unknown };
-      if (!Number.isInteger(n) || typeof checked !== "boolean" || typeof label !== "string") {
+      if (!Number.isInteger(n) || Math.abs(n as number) > 1000 || typeof checked !== "boolean" || typeof label !== "string") {
         throw new ServiceError(400, "Choose an item first.");
       }
       const done = await db.query(

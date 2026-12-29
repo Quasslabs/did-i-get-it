@@ -9,7 +9,7 @@ export const inputs = {
     request: z.string().describe("The person's original request, word for word and complete. Do not shorten or summarise it."),
   }),
   report: z.object({
-    item: z.number().int().positive().describe("The item's number on the list"),
+    item: z.number().int().positive().max(1000).describe("The item's number on the list"),
     status: z.enum(["done", "partly_done", "not_done"]),
     evidence: z
       .string()
@@ -37,7 +37,7 @@ const forAgent = (s: State) => ({
   items: s.items.map((i) => ({
     item: i.n,
     text: i.text,
-    label: i.checked ? "You checked it" : i.label,
+    label: i.checked ? "Ticked by hand" : i.label,
     evidence: i.quote,
     note: i.note,
   })),
