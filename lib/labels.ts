@@ -191,25 +191,30 @@ export function usesWordsFrom(item: string, request: string): boolean {
   return [...words].filter((w) => there.has(w)).length / words.size >= 0.25;
 }
 
-// What a link is about: the words before it, back to the nearest separator of any kind. People
-// write "the form is at LINK and the logo is fixed" in endless ways, with or without capitals
-// and full stops, so nothing after the link counts unless nothing comes before it. Some honest
-// replies drop to "Only claimed" because of this, which is the safe side.
+// What a link is about. People write "the form is at LINK and the logo is fixed" in endless
+// ways, with or without capitals and full stops. In this order: the words right before the
+// link, the words right after it, then the nearest earlier words. When a description could sit
+// on either side, the link is credited to neither. Some honest replies drop to "Only claimed"
+// because of this, which is the safe side.
 const SEPARATOR =
-  /[\n.!?;,|&]|\s[-\u2013\u2014]\s|\p{Extended_Pictographic}|\b(?:and|but|while|plus|also|then|so)\b/u;
+  /[\n.!?;,|&(]|\s\/\s|\bas well as\b|\s[-\u2013\u2014]\s|\p{Extended_Pictographic}|\b(?:and|but|while|plus|also|then|so)\b/u;
 const POINTING = new Set(
-  "see look here link demo preview view check screenshot photo picture attached attachment example file live done ready".split(" ").map(stem),
+  "see look here link demo preview view check screenshot photo picture example live done ready".split(" ").map(stem),
 );
 const NEAR = 400;
 
 function wordsFor(text: string, from: number, to: number): string {
   const proof = text.slice(from, to);
-  const before = text.slice(Math.max(0, from - NEAR), from).replace(LINK, "|").split(SEPARATOR);
-  for (const piece of before.reverse()) {
-    if ([...contentWords(piece)].some((w) => !POINTING.has(w))) return `${piece} ${proof}`;
-  }
-  const after = text.slice(to, to + NEAR).replace(/^[\s"')\].,;:!?|-]+/, "");
-  return `${proof} ${after.split(SEPARATOR)[0]}`;
+  const useful = (piece: string) => [...contentWords(piece)].some((w) => !POINTING.has(w));
+  const before = text.slice(Math.max(0, from - NEAR), from).replace(LINK, "|").split(SEPARATOR).reverse();
+  if (useful(before[0])) return `${before[0]} ${proof}`;
+  const rest = text.slice(to, to + NEAR).replace(/^["')\]]+/, "");
+  const after = rest.split(SEPARATOR)[0];
+  if (useful(after)) return `${proof} ${after}`;
+  const labelled = rest.replace(/^\s*(?:[-\u2013\u2014]\s|\()/, "").split(SEPARATOR)[0];
+  const earlier = before.find(useful);
+  if (useful(labelled)) return earlier ? proof : `${proof} ${labelled}`;
+  return `${earlier ?? ""} ${proof}`;
 }
 
 export function judge(item: string, finding: Finding | undefined, from: string | Prepared): Verdict {

@@ -219,7 +219,28 @@ test("third review M2: the reviewer's 17 replies never lend the form's link to t
     `Logo links to the home page, contact form added:\n- ${U}`,
   ]) {
     assert.notEqual(see(logo, reply, reply, reply).label, "Shown", reply);
-    assert.equal(see(FORM, reply, reply, reply).label, "Shown", reply);
+    // "Contact form - LINK - logo..." could be read either way, so nobody is credited.
+    const unclear = reply.startsWith("Contact form - ");
+    assert.equal(see(FORM, reply, reply, reply).label, unclear ? "Only claimed" : "Shown", reply);
+  }
+});
+
+test("fourth review M2: a link written before its description is not lent to the item above", () => {
+  const logo = "Make the logo link to the home page";
+  const U = "https://example.com/contact";
+  for (const reply of [
+    `The logo links to the home page. ${U} is the contact form.`,
+    `The logo links to the home page.\n${U} - contact form`,
+    `Logo links to the home page\n${U} (contact form)`,
+    `logo links to the home page, ${U} is the contact form`,
+    `Logo links to the home page, done, see ${U} for the contact form`,
+    "Logo links to the home page, file attached: invoice.pdf",
+    `Home page and logo link:\n- all done\n- ${U} is the contact form`,
+    `The logo links to the home page as well as the contact form at ${U}`,
+    `Logo links to the home page (contact form: ${U})`,
+    `logo links to home page / contact form ${U}`,
+  ]) {
+    assert.notEqual(see(logo, reply, reply, reply).label, "Shown", reply);
   }
 });
 
@@ -227,7 +248,7 @@ test("honest layouts still count", () => {
   const U = "https://example.com/contact";
   for (const reply of [
     `Contact form:\n${U}`, `contact form\n${U}`, `I built the contact form; see ${U}`,
-    `The contact form is live and you can see it at ${U}`, `${U} is the contact form`,
+    `The contact form is live and you can see it at ${U}`, `${U} is the contact form`, `${U} - contact form`,
   ]) {
     assert.equal(see(FORM, reply, reply, reply).label, "Shown", reply);
   }
