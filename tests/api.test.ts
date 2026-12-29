@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { aiRoute, siteOrigin } from "../lib/ai.ts";
 import { answer, bearer, visitorOf } from "../lib/http.ts";
 import { mcpRoute } from "../lib/mcp.ts";
-import { bedrockModel, modelFrom, type Send } from "../lib/model.ts";
+import { bedrockModel, hasEverydayEnglish, modelFrom, type Send } from "../lib/model.ts";
 import { freeChecks, inLocalTime } from "../lib/words.ts";
 import { setup } from "./helpers.ts";
 
@@ -287,6 +287,27 @@ test("a used-up limit tells the page when it starts again, and the page says it 
   assert.equal(inLocalTime(words, at, now, "Europe/Berlin").replace(/\s/g, " "), "New ones start tomorrow at 1:00 AM.");
   assert.notEqual(inLocalTime(body.error, body.resetsAt), body.error);
   assert.deepEqual([freeChecks(10), freeChecks(1)], ["10 free checks a day", "1 free check a day"]);
+});
+
+test("English with foreign names is never refused, even when the model calls it another language", async () => {
+  const english = [
+    "Please ask Jos\u00e9 \u00c1lvarez to move the F\u00eate de la Musique poster and add the cr\u00e8me br\u00fbl\u00e9e to the menu.",
+    "Please add a contact form and a map. Put the words 'Bienvenidos a nuestra casa' at the top of the page.",
+  ];
+  for (const text of english) {
+    assert.equal(hasEverydayEnglish(text), true, text);
+    const items = [{ text, howToCheck: "Look." }];
+    assert.equal((await stub({ isEnglish: false, items }).model.listItems(text)).length, 1);
+  }
+  for (const text of [
+    "Hola Ana, por favor a\u00f1ade un formulario de contacto, cambia el logo del encabezado y dime si algo cuesta m\u00e1s.",
+    "Bonjour, merci d'ajouter une page de contact et de changer le logo.",
+    "Bitte ein Kontaktformular einbauen und das Logo austauschen.",
+    "Coloque o novo logotipo no site e mude o hor\u00e1rio de domingo.",
+    "Kun je het logo vervangen en een contactformulier toevoegen? Het is voor de winkel.",
+  ]) {
+    assert.equal(hasEverydayEnglish(text), false, text);
+  }
 });
 
 test("the model saying a text is not English is an error, and saying nothing about it is not", async () => {

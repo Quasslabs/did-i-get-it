@@ -34,7 +34,15 @@ export class NotEnglishError extends Error {
   override name = "NotEnglishError";
 }
 const IS_ENGLISH =
-  "true if most of the text is written in English, even with some foreign names or words. false if it is mostly in another language.";
+  "Are the sentences written in English? Names, titles and quoted words from another language do not count against it.";
+// Haiku has called an English request with French names in it "not English". So it takes both:
+// the model says so, and the everyday words of English are missing.
+const EVERYDAY = /^(?:the|and|to|with|please|that|this|it|are|you|from|have|should|for|need|want|when|which|there|they)$/i;
+export function hasEverydayEnglish(text: string): boolean {
+  const words = text.match(/[\p{L}']+/gu) ?? [];
+  const found = words.filter((w) => EVERYDAY.test(w));
+  return new Set(found.map((w) => w.toLowerCase())).size >= 2 && found.length / words.length >= 0.1;
+}
 
 const itemsAsked = z.object({
   isEnglish: z.boolean().describe(IS_ENGLISH),
@@ -153,7 +161,7 @@ export function bedrockModel(send?: Send, modelId = MODEL_ID, usage?: Usage): Mo
   return {
     async listItems(request) {
       const { items, isEnglish } = await ask(itemsAsked, itemsAccepted, "list_items", LIST_PROMPT, { request });
-      if (isEnglish === false) throw new NotEnglishError("The request is not in English.");
+      if (isEnglish === false && !hasEverydayEnglish(request)) throw new NotEnglishError("The request is not in English.");
       if (items.length > MAX_ITEMS) throw new TooMuchError(`The model listed ${items.length} items.`);
       const seen = new Set<string>();
       const theirs = items.filter((item) => {
@@ -179,7 +187,7 @@ export function bedrockModel(send?: Send, modelId = MODEL_ID, usage?: Usage): Mo
         items: numbered,
         reply,
       });
-      if (replyIsEnglish === false) throw new NotEnglishError("The reply is not in English.");
+      if (replyIsEnglish === false && !hasEverydayEnglish(reply)) throw new NotEnglishError("The reply is not in English.");
       const read = findings
         .map((raw) => findingAccepted.safeParse(raw))
         .filter((p) => p.success)
