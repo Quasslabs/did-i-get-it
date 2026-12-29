@@ -19,6 +19,7 @@ export type Verdict = { label: Label; quote: string | null };
 
 const MIN_QUOTE = 8;
 const MAX_QUOTE = 2_000;
+const MAX_LINKS = 20;
 const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
 const FILE = /\b[\w-]{1,80}\.(?:png|jpe?g|gif|webp|pdf|mp4|mov|docx?|xlsx?|csv)\b/gi;
@@ -233,6 +234,7 @@ export function judge(item: string, finding: Finding | undefined, from: string |
       const shift = heading.length - part.start;
       const near = part.proofs
         .filter((p) => p.from < passage.to && p.to > passage.from)
+        .slice(0, MAX_LINKS)
         .map((p) => wordsFor(text, p.from + shift, p.to + shift));
       if (near.some((words) => isAbout(item, words))) return { label: "Shown", quote: context };
     }
