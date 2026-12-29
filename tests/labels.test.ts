@@ -278,7 +278,8 @@ test("no mix of layouts and separators lends the form's link to the logo", () =>
     `you can see the contact form here: ${U}`, `contact form, see contact-form.png`, `contact form, 12 tests passed`,
   ];
   const logos = ["the logo links to the home page", "Logo links to the home page", "logo now links to home page, done", "I made the logo link to the home page"];
-  const joins = [". ", ", ", "; ", "\n", "\n\n", "\n- ", " - ", " \u2013 ", " and ", ", and ", " & ", " / ", " | ", ". Also, ", ", then ", " as well as ", "! ", " \u2705 "];
+  const joins = [". ", ", ", "; ", "\n", "\n\n", "\n- ", " - ", " \u2013 ", " and ", ", and ", " & ", " / ", " | ", ". Also, ", ", then ", " as well as ", "! ", " \u2705 ",
+    "\u2014", "\t", " \u2022 ", " AND ", " + ", " -> ", " \u2192 ", " 2) ", "\n* "];
   const wrong: string[] = [];
   let formShown = 0;
   let total = 0;

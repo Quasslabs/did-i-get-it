@@ -202,7 +202,7 @@ export function usesWordsFrom(item: string, request: string): boolean {
 // on either side, the link is credited to neither. Some honest replies drop to "Only claimed"
 // because of this, which is the safe side.
 const SEPARATOR =
-  /[\n.!?;,|&(]|\s\/\s|\bas well as\b|\s[-\u2013\u2014]\s|\p{Extended_Pictographic}|\b(?:and|but|while|plus|also|then|so)\b/u;
+  /[\n\t.!?;,|&(+*\u2013\u2014\u2022\u2026\u3002]|\s\/\s|\s-\s|[-=]>|\u2192|\s\d+[.)]\s|\p{Extended_Pictographic}|\b(?:and|but|while|plus|also|then|so|as well as)\b/iu;
 const POINTING = new Set(
   "see look here link demo preview view check screenshot photo picture example live done ready".split(" ").map(stem),
 );
