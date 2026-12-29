@@ -21,13 +21,12 @@ export const inputs = {
 
 export const pageLink = (origin: string, view: string) => `${origin}/check#${view}`;
 
-export function originOf(request: Request): string {
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? "";
-  const url = new URL(request.url);
-  // Only our own hosts, so a made-up header cannot put another site's address in a link.
-  if (/^[a-z0-9-]+\.amplify\.app$/.test(host)) return `https://${host}`;
-  if (/^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(host)) return `http://${host}`;
-  return url.origin;
+// The address comes from a setting. Headers and the request's own address can both be made up by
+// the caller. With no setting, links are given without a site name.
+export function siteOrigin(env: Record<string, string | undefined> = process.env): string {
+  const set = env.SITE_ORIGIN ?? "";
+  if (/^https:\/\/[a-z0-9.-]+$/.test(set)) return set;
+  return env.NODE_ENV === "production" ? "" : "http://localhost:3000";
 }
 
 const forAgent = (s: State) => ({
@@ -76,7 +75,7 @@ function parse<T extends z.ZodType>(shape: T, body: unknown): z.infer<T> {
 export function aiRoute(service: Service, action: "start" | "report" | "finish" | "get") {
   return (request: Request) =>
     answer(async () => {
-      const ai = aiActions(service, originOf(request), visitorOf(request.headers));
+      const ai = aiActions(service, siteOrigin(), visitorOf(request.headers));
       const key = bearer(request);
       switch (action) {
         case "start":

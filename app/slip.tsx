@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { State } from "../lib/service.ts";
+import type { Item, State } from "../lib/service.ts";
 import { gapMessage, MEANING } from "../lib/words.ts";
 import { Box, Legend, type Mark } from "./parts.tsx";
 
@@ -62,7 +62,7 @@ export function Slip({
 }: {
   state: State;
   kind: Kind;
-  onTick?: (n: number, checked: boolean) => void;
+  onTick?: (item: Item, checked: boolean) => void;
   busy?: boolean;
 }) {
   const reported = state.finished || state.reply !== null || state.items.some((i) => i.source !== null);
@@ -104,7 +104,7 @@ export function Slip({
                   aria-checked={item.checked}
                   aria-label={`I checked this myself: ${item.text}`}
                   disabled={busy}
-                  onClick={() => onTick(item.n, !item.checked)}
+                  onClick={() => onTick(item, !item.checked)}
                 >
                   <Box mark={reported || item.checked ? mark : "Not mentioned"} />
                 </button>
@@ -117,7 +117,10 @@ export function Slip({
                 <h3>{item.text}</h3>
                 {(reported || item.checked) && (
                   <p>
-                    <span className="label">{mark}.</span> {MEANING[mark]}
+                    <span className="label">{item.checked && kind !== "yours" ? "Ticked by hand" : mark}.</span>{" "}
+                    {item.checked && kind !== "yours"
+                      ? "Whoever holds the private link to this check ticked this one."
+                      : MEANING[mark]}
                   </p>
                 )}
                 {item.quote && (
@@ -158,7 +161,7 @@ export function Source({ state }: { state: State }) {
         </p>
         <p>
           {state.startedBy === "person"
-            ? "A person started this check and pasted this text. Our list was made from it before any reply was read."
+            ? "This check was started on the website with this text. Our list was made from it before any reply was read."
             : "An AI started this check and sent this text. It could have shortened it, so compare it with what you really asked for."}
         </p>
       </section>

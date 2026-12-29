@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Db, Query, Row } from "./db.ts";
-import { judge, judgeReport, type Finding, type Label, type ReportStatus } from "./labels.ts";
+import { judge, judgeReport, prepare, type Finding, type Label, type ReportStatus } from "./labels.ts";
 import { LIMITS } from "./limits.ts";
 import type { Model } from "./model.ts";
 import { followUp, updateLine } from "./words.ts";
@@ -9,8 +9,9 @@ export type Settings = { pasting: boolean; checksPerDay: number; checksPerVisito
 
 export function settingsFromEnv(env: Record<string, string | undefined> = process.env): Settings {
   const whole = (value: string | undefined, otherwise: number) => {
-    const n = Number(value);
-    return value !== undefined && value !== "" && Number.isInteger(n) && n >= 0 ? n : otherwise;
+    if (value === undefined || value === "") return otherwise;
+    // A setting that cannot be read closes the door instead of opening it.
+    return /^\d{1,6}$/.test(value) ? Number(value) : 0;
   };
   return {
     pasting: env.PASTING === "on",
@@ -94,10 +95,12 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
     await db.query("delete from public.day_salts where day < (now() at time zone 'utc')::date");
   }
 
-  // Takes one check from today's allowance, before any model call. Both counters move
+  // Takes one reading from today's allowance, before any model call. A full check is two
+  // readings, the request and the reply, so the limits are doubled here. Both counters move
   // together or not at all, and the limit is tested inside the same statement that adds one.
   async function takeOne(visitor: string) {
-    const { checksPerDay, checksPerVisitor } = settings();
+    const checksPerDay = settings().checksPerDay * 2;
+    const checksPerVisitor = settings().checksPerVisitor * 2;
     const full = await db.transaction(async (query) => {
       await query(
         "insert into public.day_salts values ((now() at time zone 'utc')::date, $1) on conflict do nothing",
@@ -134,7 +137,9 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
     try {
       return await work;
     } catch (error) {
-      console.error("model call failed", error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : "");
+      // Name and status only. An error's message can quote the text that was pasted.
+      const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+      console.error("model call failed", e?.name, e?.$metadata?.httpStatusCode);
       throw new ServiceError(502, "We could not read that text just now. Please try again in a minute.");
     }
   }
@@ -233,8 +238,8 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
     },
 
     async read(key: unknown): Promise<State> {
-      await db.query("delete from public.checks where expires_at <= now()");
       const { role, row } = await find(key);
+      await db.query("delete from public.checks where expires_at <= now()");
       return state(role, row, role === "person" ? (key as string) : undefined);
     },
 
@@ -248,8 +253,12 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
         [row.id, LIMITS.repliesPerCheck],
       );
       if (!taken) throw new ServiceError(429, `A check can read ${LIMITS.repliesPerCheck} replies. Start a new check to go on.`);
-      // The first reply is part of the check that was already counted.
-      if (Number(taken.reply_reads) > 1) await takeOne(visitor);
+      try {
+        await takeOne(visitor);
+      } catch (error) {
+        await db.query("update public.checks set reply_reads = reply_reads - 1 where id = $1", [row.id]);
+        throw error;
+      }
 
       const items = await db.query<{ n: number; text: string }>(
         "select n, text from public.items where check_id = $1 order by n",
@@ -257,7 +266,20 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       );
       const findings = await ask(model.matchReply(items.map((i) => i.text), said));
       const byItem = new Map<number, Finding[]>();
-      for (const f of findings) byItem.set(f.id, [...(byItem.get(f.id) ?? []), f]);
+      for (const f of findings) {
+        const mine = byItem.get(f.id) ?? [];
+        if (mine.length < 3) byItem.set(f.id, [...mine, f]);
+      }
+      // The model sometimes answers twice for one item. The most useful readable answer counts.
+      // All of this is done before the database transaction opens.
+      const order: Label[] = ["Not mentioned", "Only claimed", "Not finished", "Shown"];
+      const prepared = prepare(said);
+      const verdicts = items.map(
+        (item, i) =>
+          (byItem.get(i + 1) ?? [undefined])
+            .map((f) => judge(item.text, f, prepared))
+            .sort((a, b) => order.indexOf(b.label) - order.indexOf(a.label))[0],
+      );
 
       await db.transaction(async (query) => {
         await query(
@@ -265,11 +287,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
           [row.id, said, LATER_REPLY],
         );
         for (const [i, item] of items.entries()) {
-          // The model sometimes answers twice for one item. The most useful readable answer counts.
-          const order: Label[] = ["Not mentioned", "Only claimed", "Not finished", "Shown"];
-          const verdict = (byItem.get(i + 1) ?? [undefined])
-            .map((f) => judge(item.text, f, said))
-            .sort((a, b) => order.indexOf(b.label) - order.indexOf(a.label))[0];
+          const verdict = verdicts[i];
           // A later reply adds to earlier ones. Silence or a bare claim takes nothing away.
           if (verdict.label === "Not mentioned") continue;
           await query(
@@ -283,16 +301,25 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       return this.read(key);
     },
 
-    async setChecked(key: unknown, n: unknown, checked: unknown): Promise<State> {
+    // `seen` is what the person had in front of them. If an AI changed the item in the
+    // meantime, the tick is refused, so it can never land on something they did not see.
+    async setChecked(key: unknown, n: unknown, checked: unknown, seen?: unknown): Promise<State> {
       const { role, row } = await find(key);
       if (role !== "person") throw new ServiceError(403, "Only the person who started this check can do that.");
-      if (!Number.isInteger(n) || typeof checked !== "boolean") throw new ServiceError(400, "Choose an item first.");
+      const { label, quote, note } = (seen ?? {}) as { label?: unknown; quote?: unknown; note?: unknown };
+      if (!Number.isInteger(n) || typeof checked !== "boolean" || typeof label !== "string") {
+        throw new ServiceError(400, "Choose an item first.");
+      }
       const done = await db.query(
         `update public.items set checked_at = case when $3::boolean then now() end
-         where check_id = $1 and n = $2 returning n`,
-        [row.id, n, checked],
+         where check_id = $1 and n = $2
+           and (not $3::boolean or (label = $4 and quote is not distinct from $5 and note is not distinct from $6))
+         returning n`,
+        [row.id, n, checked, label, typeof quote === "string" ? quote : null, typeof note === "string" ? note : null],
       );
-      if (done.length === 0) throw new ServiceError(404, "That item is not on the list.");
+      if (done.length === 0) {
+        throw new ServiceError(409, "This item changed while you were looking. Read it again, then tick it.");
+      }
       return this.read(key);
     },
 
@@ -305,16 +332,21 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
         const { role, row } = await find(key, query, true);
         if (role !== "agent") throw new ServiceError(403, "Use the AI key to report work.");
         if (row.finished_at) throw new ServiceError(409, "This report is closed. Nothing more can be added.");
-        const [current] = await query<{ checked_at: unknown }>(
-          "select checked_at from public.items where check_id = $1 and n = $2",
-          [row.id, input.item],
+        const [counted] = await query(
+          "update public.checks set reports = reports + 1 where id = $1 and reports < $2 returning reports",
+          [row.id, LIMITS.reportsPerCheck],
         );
-        if (!current) throw new ServiceError(404, "That item is not on the list. Call get_check to see the list.");
-        if (current.checked_at) throw new ServiceError(409, "The person has already checked this item themselves.");
-        await query(
-          "update public.items set label = $3, quote = $4, note = $5, source = 'ai' where check_id = $1 and n = $2",
+        if (!counted) throw new ServiceError(429, "This check has had too many reports. Call finish_check.");
+        const [saved] = await query(
+          `update public.items set label = $3, quote = $4, note = $5, source = 'ai'
+           where check_id = $1 and n = $2 and checked_at is null returning n`,
           [row.id, input.item, verdict.label, verdict.quote, note || null],
         );
+        if (saved) return;
+        const [there] = await query("select n from public.items where check_id = $1 and n = $2", [row.id, input.item]);
+        throw there
+          ? new ServiceError(409, "The person has already checked this item themselves.")
+          : new ServiceError(404, "That item is not on the list. Call get_check to see the list.");
       });
       return { item: input.item, label: verdict.label };
     },

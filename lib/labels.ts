@@ -20,13 +20,13 @@ export type Verdict = { label: Label; quote: string | null };
 const MIN_QUOTE = 8;
 const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
-const FILE = /\b[\w-]+\.(?:png|jpe?g|gif|webp|pdf|mp4|mov|docx?|xlsx?|csv)\b/gi;
+const FILE = /\b[\w-]{1,80}\.(?:png|jpe?g|gif|webp|pdf|mp4|mov|docx?|xlsx?|csv)\b/gi;
 const LINK = /https?:\/\/[^\s<>"')\]]+/gi;
 const TESTS =
   /(?:\b(\d+)\s*(?:\/|(?:out\s+)?of(?:\s+the)?)\s*)?\b(\d+)\s+(?:(?:[a-z-]+\s+){0,2}(?:tests?|checks?)\s+)?(?:are\s+|have\s+)?pass(?:ed|ing)?\b/gi;
 
 const UNFINISHED =
-  /\b(?:not|never|cannot|unable|will|later|soon|pending|todo|to-do|yet|still|almost|nearly|partly|partially|halfway|going to|plan(?:ning)? to|about to|working on|in progress|waiting|tomorrow|next week|should be|except|broken|blocked|unfinished|incomplete)\b|n['\u2019]t\b|['\u2019]ll\b|(?<!\b0 )\bfail(?:ed|ing|s|ures?)?\b/i;
+  /\b(?:not|never|cannot|unable|will|later|soon|pending|todo|to-do|yet|still|almost|nearly|partly|partially|halfway|going to|plan(?:ning)? to|about to|working on|in progress|waiting|tomorrow|next week|should be|except|broken|blocked|unfinished|incomplete|missing|without|down|draft|to be done|tbd|so far)\b|n['\u2019]t\b|['\u2019]ll\b|(?<!\b0 )\bfail(?:ed|ing|s|ures?)?\b/i;
 const WRAPPED =
   /(?:,|\b(?:not|never|no|a|an|the|and|or|but|to|of|on|in|at|by|for|from|with|is|are|was|were|be|been|has|have|had|will|can|cannot|could|should|would|may|must|your|my|our|their|his|her|its|this|that|mr|mrs|ms|dr)\.?|n['\u2019]t)\s*$/i;
 // "All done" says nothing about any one item.
@@ -51,7 +51,20 @@ function normalise(text: string): { text: string; at: number[] } {
   return { text: out.trimEnd(), at };
 }
 
+type Proof = { from: number; to: number };
 type Segment = { start: number; end: number; heading: string | null };
+
+// Everything about a reply that does not depend on the item, worked out once.
+export type Prepared = { reply: string; plain: ReturnType<typeof normalise>; parts: (Segment & { proofs: Proof[]; testsMissing: boolean })[] };
+
+export function prepare(reply: string): Prepared {
+  const parts = segments(reply).map((s) => ({
+    ...s,
+    proofs: proofs(reply.slice(s.start, s.end)).map((p) => ({ from: p.from + s.start, to: p.to + s.start })),
+    testsMissing: someTestsMissing(reply.slice(s.start, s.end)),
+  }));
+  return { reply, plain: normalise(reply), parts };
+}
 
 // Sentences and list lines. A line break inside a wrapped sentence does not split it, so a
 // "not" at the end of one line stays with the rest.
@@ -59,9 +72,10 @@ function segments(reply: string): Segment[] {
   const cuts = [0];
   for (const m of reply.matchAll(/[.!?]["')\]]*\s+(?=["'(\[]?[\p{Lu}\d*\u2022-])/gu)) cuts.push(m.index + m[0].length);
   for (const m of reply.matchAll(/\n[ \t]*(?=\n)|\n(?=[ \t]*(?:[-*\u2022]|\d+[.)])[ \t])/g)) cuts.push(m.index + m[0].length);
-  for (const m of reply.matchAll(/([^\n]*)\n(?=[ \t]*\p{Lu})/gu)) {
+  // Anchored to the start of a line. Without that, one very long line takes seconds.
+  for (const m of reply.matchAll(/^([^\n]*)\n(?=[ \t]*\p{Lu})/gmu)) {
     // A line that stops on a joining word was wrapped by the mail program, not ended by the writer.
-    if (!WRAPPED.test(m[1])) cuts.push(m.index + m[0].length);
+    if (!WRAPPED.test(m[1].slice(-40).trimEnd())) cuts.push(m.index + m[0].length);
   }
   const starts = [...new Set(cuts)].sort((a, b) => a - b);
 
@@ -83,35 +97,31 @@ function segments(reply: string): Segment[] {
   });
 }
 
-type Passage = { text: string; context: string; from: number; to: number; start: number };
+type Passage = { context: string; from: number; to: number; parts: Prepared["parts"] };
 
-export function passageFor(quote: string | null | undefined, reply: string): Passage | null {
-  const q = normalise(quote ?? "").text;
-  const short = q.length < MIN_QUOTE && !proofs(q).length;
-  if (q === "" || short) return null;
-  const r = normalise(reply);
-  let at = r.text.indexOf(q);
+export function passageFor(quote: string | null | undefined, prepared: Prepared): Passage | null {
+  const { reply, plain, parts } = prepared;
+  const q = normalise((quote ?? "").slice(0, reply.length + 100)).text;
+  if (q === "" || (q.length < MIN_QUOTE && proofs(q).length === 0)) return null;
+  let at = plain.text.indexOf(q);
   while (at !== -1) {
-    const cutsStart = isWord(q[0]) && isWord(r.text[at - 1]);
-    const cutsEnd = isWord(q[q.length - 1]) && isWord(r.text[at + q.length]);
+    const cutsStart = isWord(q[0]) && isWord(plain.text[at - 1]);
+    const cutsEnd = isWord(q[q.length - 1]) && isWord(plain.text[at + q.length]);
     if (!cutsStart && !cutsEnd) break;
-    at = r.text.indexOf(q, at + 1);
+    at = plain.text.indexOf(q, at + 1);
   }
   if (at === -1) return null;
 
-  const from = r.at[at];
-  const to = r.at[at + q.length - 1] + 1;
-  const inside = segments(reply).filter((s) => s.start < to && s.end > from);
-  const start = inside[0].start;
-  const text = reply.slice(start, inside[inside.length - 1].end);
-  const heading = inside.map((s) => s.heading).find(Boolean);
-  return {
-    text: text.trim(),
-    context: heading ? `${heading} ${text.trim()}` : text.trim(),
-    from,
-    to,
-    start,
-  };
+  const from = plain.at[at];
+  const to = plain.at[at + q.length - 1] + 1;
+  const inside = parts.filter((s) => s.start < to && s.end > from);
+  return { context: contextOf(reply, inside), from, to, parts: inside };
+}
+
+function contextOf(reply: string, parts: Segment[]): string {
+  const text = reply.slice(parts[0].start, parts[parts.length - 1].end).trim();
+  const heading = parts.map((s) => s.heading).find(Boolean);
+  return heading ? `${heading} ${text}` : text;
 }
 
 function usableLink(raw: string): boolean {
@@ -123,13 +133,13 @@ function usableLink(raw: string): boolean {
 }
 
 // Links, files and passing test counts in a text, with where each one sits.
-export function proofs(text: string): { from: number; to: number }[] {
-  const found: { from: number; to: number }[] = [];
+export function proofs(text: string): Proof[] {
+  const found: Proof[] = [];
   const add = (m: RegExpMatchArray) => found.push({ from: m.index!, to: m.index! + m[0].length });
   for (const m of text.matchAll(LINK)) if (usableLink(m[0])) add(m);
   if (!REMOVED.test(text)) for (const m of text.replace(LINK, (l) => " ".repeat(l.length)).matchAll(FILE)) add(m);
   for (const m of text.matchAll(TESTS)) {
-    const partOfMore = /(?:\bof(?:\s+the)?|\/)\s*$/i.test(text.slice(0, m.index));
+    const partOfMore = /(?:\bof(?:\s+the)?|\/)\s*$/i.test(text.slice(Math.max(0, m.index - 16), m.index));
     if (Number(m[2]) > 0 && (m[1] === undefined || m[1] === m[2]) && !partOfMore) add(m);
   }
   return found;
@@ -179,22 +189,25 @@ export function usesWordsFrom(item: string, request: string): boolean {
   return [...words].filter((w) => there.has(w)).length / words.size >= 0.25;
 }
 
-export function judge(item: string, finding: Finding | undefined, reply: string): Verdict {
-  const evidence = passageFor(finding?.evidenceQuote, reply);
-  const claim = passageFor(finding?.claimQuote, reply);
+export function judge(item: string, finding: Finding | undefined, from: string | Prepared): Verdict {
+  const prepared = typeof from === "string" ? prepare(from) : from;
+  const evidence = passageFor(finding?.evidenceQuote, prepared);
+  const claim = passageFor(finding?.claimQuote, prepared);
 
   for (const passage of [evidence, claim]) {
-    if (!passage || finding?.saysDone === false || UNFINISHED.test(passage.context)) continue;
-    const whole = reply.slice(passage.start);
-    const pointedAt = proofs(whole).some(
-      (p) => p.from + passage.start < passage.to && p.to + passage.start > passage.from,
-    );
-    if (pointedAt && isAbout(item, passage.context)) return { label: "Shown", quote: passage.context };
+    if (!passage || finding?.saysDone !== true || UNFINISHED.test(passage.context)) continue;
+    // Only the sentence that holds the link counts. Otherwise a quote that runs over several
+    // sentences could borrow the words from one and the link from another.
+    for (const part of passage.parts) {
+      const context = contextOf(prepared.reply, [part]);
+      const pointedAt = part.proofs.some((p) => p.from < passage.to && p.to > passage.from);
+      if (pointedAt && isAbout(item, context)) return { label: "Shown", quote: context };
+    }
   }
 
   const said = [claim, evidence].find((p) => p && !(BLANKET.test(p.context) && !sharesAWord(item, p.context)));
   if (!said) return { label: "Not mentioned", quote: null };
-  if (someTestsMissing(said.context)) return { label: "Not finished", quote: said.context };
+  if (said.parts.some((part) => part.testsMissing)) return { label: "Not finished", quote: said.context };
   // Both the model and the words must say so, because this label speaks for the other person.
   if (finding?.saysDone === false && UNFINISHED.test(said.context)) {
     return { label: "Not finished", quote: said.context };

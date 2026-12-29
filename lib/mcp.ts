@@ -1,6 +1,6 @@
 import { createMcpHandler } from "mcp-handler";
 import { z } from "zod";
-import { aiActions, inputs, originOf } from "./ai.ts";
+import { aiActions, inputs, siteOrigin } from "./ai.ts";
 import { limitedText, visitorOf } from "./http.ts";
 import { ServiceError, type Service } from "./service.ts";
 
@@ -24,7 +24,7 @@ export function mcpRoute(service: Service) {
       forwarded = new Request(request.url, { method: "POST", headers: request.headers, body: raw });
     }
 
-    const ai = aiActions(service, originOf(request), visitorOf(request.headers));
+    const ai = aiActions(service, siteOrigin(), visitorOf(request.headers));
     const reply = async (work: () => Promise<unknown>) => {
       try {
         return { content: [{ type: "text" as const, text: JSON.stringify(await work(), null, 2) }] };

@@ -61,6 +61,9 @@ const MATCH_PROMPT = `For each numbered item, find what the reply says about tha
 - General statements such as "everything is finished" are not about a specific item: use null.
 Return one finding for every item.`;
 
+// Any dot with something on both sides, any @ and any //. Our advice never needs one, and a
+// planted request could use one to send people to a bad address.
+const LOOKS_LIKE_ADDRESS = /[^\s.]\.[^\s.]|[@\uFF20]|\/\/|[\u3002\uFF0E]/u;
 const FALLBACK_CHECK = "Ask to be shown this, and try it yourself.";
 const clean = (text: string | null | undefined, max: number) => (text ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
@@ -71,7 +74,7 @@ export function bedrockModel(send?: Send, modelId = MODEL_ID, usage?: Usage): Mo
     (((command: never, options: never) => {
       client ??= new BedrockRuntimeClient({
         region: process.env.BEDROCK_REGION ?? "us-east-1",
-        maxAttempts: 2,
+        maxAttempts: 1,
       });
       return client.send(command, options);
     }) as unknown as Send);
@@ -136,7 +139,7 @@ export function bedrockModel(send?: Send, modelId = MODEL_ID, usage?: Usage): Mo
           text: clean(item.text, 300),
           // This text is shown as our advice, so a link planted in the request must not survive.
           howToCheck:
-            !tip || /https?:|www\.|\b[\w-]+\.(?:com|net|org|io|app|dev|co)\b/i.test(tip) ? FALLBACK_CHECK : tip,
+            !tip || LOOKS_LIKE_ADDRESS.test(tip) ? FALLBACK_CHECK : tip,
         };
       });
     },

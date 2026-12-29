@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sample } from "../lib/sample.ts";
 import { gapMessage } from "../lib/words.ts";
-import { isAbout, judge, judgeReport, passageFor } from "../lib/labels.ts";
+import { isAbout, judge, judgeReport, passageFor, prepare } from "../lib/labels.ts";
 
 const see = (item: string, reply: string, evidenceQuote: string | null, claimQuote: string | null = null, saysDone = true) =>
   judge(item, { id: 1, saysDone, claimQuote, evidenceQuote }, reply);
@@ -84,7 +84,7 @@ test("PR 1 item 10: a claim that holds the link itself is Shown", () => {
 test("words that are not in the reply are never shown or counted", () => {
   const reply = "The logo links home now.";
   assert.deepEqual(see(FORM, reply, "https://example.com/contact"), { label: "Not mentioned", quote: null });
-  assert.equal(passageFor("https://EXAMPLE.com/c", "See https://example.com/contact."), null);
+  assert.equal(passageFor("https://EXAMPLE.com/c", prepare("See https://example.com/contact.")), null);
   assert.equal(judge(FORM, undefined, reply).label, "Not mentioned");
   assert.equal(see(FORM, reply, " ", "a").label, "Not mentioned");
 });
@@ -139,4 +139,35 @@ test("some tests failing is Not finished, whatever the model says", () => {
   const reply = "9 of 14 login tests passed.";
   assert.equal(see("Make sure all login tests pass", reply, null, reply, true).label, "Not finished");
   assert.equal(see("Make sure all login tests pass", "14 of 14 login tests passed.", "14 of 14 login tests passed.").label, "Shown");
+});
+
+test("review M2: a quote over several sentences cannot borrow a link from another one", () => {
+  const reply = "Contact form: https://example.com/contact\nThe logo links to the home page.";
+  const logo = "Make the logo link to the home page";
+  assert.equal(see(logo, reply, "https://example.com/contact\nThe logo links to the home page.").label, "Only claimed");
+  assert.equal(see(logo, reply, reply, reply).label, "Only claimed");
+  assert.deepEqual(see(FORM, reply, reply), { label: "Shown", quote: "Contact form: https://example.com/contact" });
+});
+
+test("review M5: awkward text is judged quickly", () => {
+  const long = [
+    "contact form ".repeat(923), "a-".repeat(6000), ".".repeat(12_000), " ".repeat(6000) + "x".repeat(6000),
+    "\n".repeat(12_000), "1 of ".repeat(2400), "https://a.".repeat(1200), "A\n".repeat(6000), ", ".repeat(6000),
+    ".) ".repeat(4000), "- a:\n".repeat(2400), "not ".repeat(3000),
+  ];
+  for (const text of long) {
+    const started = performance.now();
+    const prepared = prepare(text);
+    for (let i = 0; i < 180; i++) judge(FORM, { id: 1, saysDone: true, claimQuote: text.slice(0, 200), evidenceQuote: text }, prepared);
+    const ms = performance.now() - started;
+    assert.ok(ms < 1500, `${JSON.stringify(text.slice(0, 12))} took ${Math.round(ms)} ms`);
+  }
+});
+
+test("review L7: Shown needs the model to say it is done, and more words count as unfinished", () => {
+  const reply = "The contact form is live at https://example.com/contact.";
+  assert.equal(judge(FORM, { id: 1, evidenceQuote: reply }, reply).label, "Only claimed");
+  for (const text of ["The contact form is missing from https://example.com/contact", "A draft contact form: https://example.com/contact"]) {
+    assert.equal(see(FORM, text, text).label, "Only claimed", text);
+  }
 });

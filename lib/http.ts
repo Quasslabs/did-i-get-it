@@ -1,3 +1,4 @@
+import { isIPv4, isIPv6 } from "node:net";
 import { ServiceError } from "./service.ts";
 
 const MAX_BODY = 100_000;
@@ -31,8 +32,19 @@ export const bearer = (request: Request) =>
   /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
 
 // The last address is the one added closest to us. Earlier ones can be made up by the caller.
-export const visitorOf = (headers: Headers) =>
-  headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "unknown";
+// One home gets a whole block of IPv6 addresses, so the first four groups stand for all of them.
+export function visitorOf(headers: Headers): string {
+  const last = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() ?? "";
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(last)?.[1];
+  if (mapped) return mapped;
+  if (isIPv4(last)) return last;
+  if (!isIPv6(last)) return "unknown";
+  const [head, tail] = last.toLowerCase().split("%")[0].split("::");
+  const front = head ? head.split(":") : [];
+  const back = tail ? tail.split(":") : [];
+  const all = tail === undefined ? front : [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back];
+  return `${all.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
 
 export async function answer(work: () => Promise<unknown>): Promise<Response> {
   const headers = { "Cache-Control": "no-store" };

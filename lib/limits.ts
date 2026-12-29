@@ -3,4 +3,5 @@ export const LIMITS = {
   evidence: 1_000,
   note: 500,
   repliesPerCheck: 5,
+  reportsPerCheck: 300,
 };

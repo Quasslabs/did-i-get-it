@@ -11,6 +11,7 @@ create table public.checks (
   request     text not null,
   reply       text,
   reply_reads integer not null default 0,
+  reports     integer not null default 0,
   created_at  timestamptz not null default now(),
   finished_at timestamptz,
   expires_at  timestamptz not null default now() + interval '30 days'

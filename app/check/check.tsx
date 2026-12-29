@@ -128,10 +128,12 @@ export function Check() {
           busy={busy !== ""}
           onTick={
             state.canCheck
-              ? (n, checked) =>
-                  void run("tick", () =>
-                    call<State>("/api/check/items", { method: "POST", key: key!, body: { n, checked } }),
-                  )
+              ? async ({ n, label, quote, note }, checked) => {
+                  const body = { n, checked, seen: { label, quote, note } };
+                  const ok = await run("tick", () => call<State>("/api/check/items", { method: "POST", key: key!, body }));
+                  // The item may have changed, so show what is there now and keep the message.
+                  if (!ok) await call<State>("/api/check", { key: key! }).then(setState, () => {});
+                }
               : undefined
           }
         />
@@ -156,8 +158,8 @@ export function Check() {
             <section>
               <h2>Let your AI report here</h2>
               <p>
-                If an AI does the work, give it these instructions. It can report items. It can never tick a box for
-                you.
+                If an AI does the work, give it these instructions. Its key can report items but cannot tick a
+                box.
               </p>
               <details>
                 <summary>Show the instructions</summary>

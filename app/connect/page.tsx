@@ -8,8 +8,9 @@ export default function Page() {
     <main className="wrap plain">
       <h1 className="big">Let the AI report its own work</h1>
       <p>
-        If an AI does the work for you, it can report each item here. We make the list and pick the labels. The AI
-        cannot remove an item, and it cannot tick a box for you.
+        If an AI does the work for you, it can report each item here. We make the list and pick the labels. The
+        AI cannot remove an item, and its key cannot tick a box. Ticking needs your private link, so do not give that
+        to an AI.
       </p>
       <section>
         <h2>The best way to start</h2>

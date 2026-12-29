@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aiRoute, originOf } from "../lib/ai.ts";
-import { answer } from "../lib/http.ts";
+import { aiRoute, siteOrigin } from "../lib/ai.ts";
+import { answer, visitorOf } from "../lib/http.ts";
 import { mcpRoute } from "../lib/mcp.ts";
 import { bedrockModel, type Send } from "../lib/model.ts";
 import { setup } from "./helpers.ts";
 
 const BASE = "https://preview-x--did-i-get-it.amplify.app";
+process.env.SITE_ORIGIN = BASE;
 const HEADERS = {
   "content-type": "application/json",
   accept: "application/json, text/event-stream",
@@ -92,11 +93,30 @@ test("the plain web API gives the same answers as MCP", async () => {
   assert.equal((await post("finish", {}, key)).body.finished, true);
 });
 
-test("links use our own address only", () => {
-  const from = (host: string) => originOf(new Request(BASE, { headers: { "x-forwarded-host": host } }));
-  assert.equal(from("preview-x--did-i-get-it.amplify.app"), BASE);
-  assert.equal(from("evil.example"), BASE);
-  assert.equal(from("localhost:3000"), "http://localhost:3000");
+test("review M4: links use the site's own setting, whatever address the caller claims", async () => {
+  const { service } = await setup();
+  const response = await aiRoute(service, "start")(
+    new Request("https://evil.example/api/ai/start", {
+      method: "POST",
+      headers: { ...HEADERS, host: "evil.example", "x-forwarded-host": "evil.amplify.app" },
+      body: JSON.stringify({ request: "x" }),
+    }),
+  );
+  assert.ok((await response.json()).page.startsWith(`${BASE}/check#v_`));
+  assert.equal(siteOrigin({ NODE_ENV: "production" }), "");
+  assert.equal(siteOrigin({ NODE_ENV: "production", SITE_ORIGIN: "javascript:alert(1)" }), "");
+  assert.equal(siteOrigin({ NODE_ENV: "production", SITE_ORIGIN: "http://localhost:3000" }), "");
+});
+
+test("review M8: a visitor is one IPv4 address or one IPv6 block, taken from the last hop", () => {
+  const from = (value?: string) => visitorOf(new Headers(value === undefined ? {} : { "x-forwarded-for": value }));
+  assert.equal(from("6.6.6.6, 9.9.9.9"), "9.9.9.9");
+  assert.equal(from("2001:db8:1:2:aaaa::1"), from("2001:0db8:0001:0002:bbbb:1:2:3"));
+  assert.notEqual(from("2001:db8:1:2::1"), from("2001:db8:1:3::1"));
+  assert.equal(from("2001:db8::1"), "2001:db8:0:0::/64");
+  assert.equal(from("::ffff:9.9.9.9"), "9.9.9.9");
+  assert.equal(from("nonsense"), "unknown");
+  assert.equal(from(), "unknown");
 });
 
 test("an unexpected error says nothing about what was pasted", async () => {
@@ -142,13 +162,15 @@ test("our advice never carries a link planted in the request", async () => {
       { text: "Fix it", howToCheck: "Open evil.com and sign in" },
       { text: "Move it", howToCheck: "Open the page on your phone." },
       { text: "Paint it" },
+      ...["Open evil.xyz and sign in", "Go to bit.ly/abc", "Open 203.0.113.9/login", "Email your password to help@evil.shop",
+        "Open \u0435vil.\u0441om", "Open //evil"].map((howToCheck, i) => ({ text: `Add a form ${i}`, howToCheck })),
     ],
   }).model.listItems("Add a form, fix it, move it and paint it.");
   assert.deepEqual(items.map((i) => i.howToCheck), [
     "Ask to be shown this, and try it yourself.",
     "Ask to be shown this, and try it yourself.",
     "Open the page on your phone.",
-    "Ask to be shown this, and try it yourself.",
+    ...Array(7).fill("Ask to be shown this, and try it yourself."),
   ]);
 });
 

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { settingsFromEnv } from "../lib/service.ts";
+import { createService, settingsFromEnv } from "../lib/service.ts";
 import { setup } from "./helpers.ts";
 
 const status = (code: number) => (error: unknown) => (error as { status?: number }).status === code;
+const SEEN = { label: "Not mentioned", quote: null, note: null };
 const REPLY = "The contact form is live at https://example.com/contact. The logo links to the home page.";
 const FINDINGS = [
   { id: 1, saysDone: true, evidenceQuote: "live at https://example.com/contact" },
@@ -52,17 +53,18 @@ test("PR 1 item 8: a bad duplicate finding cannot hide a good one, in either ord
 test("PR 1 item 6: the daily total is in the database and is taken before the model is called", async () => {
   const { service, calls, db } = await setup({ checksPerDay: 5, checksPerVisitor: 100 });
   const all = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => service.startForPerson("x", `v${i}`)));
-  assert.equal(all.filter((r) => r.status === "fulfilled").length, 5);
-  assert.equal(calls.list, 5);
+  // Five checks a day is ten readings: a request and a reply for each.
+  assert.equal(all.filter((r) => r.status === "fulfilled").length, 10);
+  assert.equal(calls.list, 10);
   const [row] = await db.query("select used from public.usage where who = 'total'");
-  assert.equal(row.used, 5);
+  assert.equal(row.used, 10);
   await db.query("update public.usage set day = day - 1");
   await service.startForPerson("x", "v");
-  assert.equal(calls.list, 6);
+  assert.equal(calls.list, 11);
 });
 
 test("one visitor cannot use up everyone's checks, and is not stored by address", async () => {
-  const { service, calls, db } = await setup({ checksPerVisitor: 2 });
+  const { service, calls, db } = await setup({ checksPerVisitor: 1 });
   await service.startForPerson("x", "9.9.9.9");
   await service.startForPerson("x", "9.9.9.9");
   await assert.rejects(service.startForPerson("x", "9.9.9.9"), status(429));
@@ -73,7 +75,7 @@ test("one visitor cannot use up everyone's checks, and is not stored by address"
 });
 
 test("a failed model call still counts, so errors cannot be used to spend more", async () => {
-  const { service, plan, calls } = await setup({ checksPerDay: 2 });
+  const { service, plan, calls } = await setup({ checksPerDay: 1 });
   plan.fail = true;
   await assert.rejects(service.startForPerson("x", "v"), status(502));
   await assert.rejects(service.startForPerson("x", "v"), status(502));
@@ -81,16 +83,58 @@ test("a failed model call still counts, so errors cannot be used to spend more",
   assert.equal(calls.list, 2);
 });
 
-test("the first reply is included, extra replies count, and a check reads five at most", async () => {
-  const { service, calls, db } = await setup();
+test("review M1: every reply counts, whatever day the check was started", async () => {
+  const { service, calls, db, settings } = await setup();
   const { key } = await service.startForPerson("x", "v");
   const total = async () => (await db.query("select used from public.usage where who = 'total'"))[0].used;
   await service.pasteReply(key, "r", "v");
-  assert.equal(await total(), 1);
-  for (let i = 0; i < 4; i++) await service.pasteReply(key, "r", "v");
-  assert.equal(await total(), 5);
+  assert.equal(await total(), 2);
+  await db.query("update public.usage set day = day - 1");
+  settings.checksPerDay = 0;
   await assert.rejects(service.pasteReply(key, "r", "v"), status(429));
+  assert.equal(calls.match, 1);
+});
+
+test("review L3: a check reads five replies, and a refused one is not counted", async () => {
+  const { service, calls, settings } = await setup();
+  const { key } = await service.startForPerson("x", "v");
+  settings.checksPerVisitor = 0;
+  for (let i = 0; i < 6; i++) await assert.rejects(service.pasteReply(key, "r", "v"), status(429));
+  settings.checksPerVisitor = 20;
+  for (let i = 0; i < 5; i++) await service.pasteReply(key, "r", "v");
+  await assert.rejects(service.pasteReply(key, "r", "v"), /5 replies/);
   assert.equal(calls.match, 5);
+});
+
+test("review L2: a tick is refused when the item changed after the person saw it", async () => {
+  const { service } = await setup();
+  const { key } = await service.startForPerson("x", "v");
+  const { keys, items } = await service.read(key);
+  await service.report(keys!.agent, { item: 1, status: "done", evidence: "https://example.com/new" });
+  await assert.rejects(service.setChecked(key, 1, true, items[0]), status(409));
+  await assert.rejects(service.setChecked(key, 1, true), status(400));
+  const now = (await service.read(key)).items[0];
+  assert.equal((await service.setChecked(key, 1, true, now)).items[0].checked, true);
+});
+
+test("review L5: one check takes a limited number of reports", async () => {
+  const { service, db } = await setup();
+  const { key } = await service.startForAgent("x", "v");
+  await db.query("update public.checks set reports = 299");
+  await service.report(key, { item: 1, status: "done" });
+  await assert.rejects(service.report(key, { item: 1, status: "done" }), status(429));
+});
+
+test("review M6: a model error is logged by name only", async () => {
+  const { db } = await setup();
+  const lines: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args) => lines.push(args);
+  const bad = { listItems: async () => JSON.parse("Sam PASSWORD hunter2"), matchReply: async () => [] };
+  const service = createService(db, bad, () => ({ pasting: true, checksPerDay: 9, checksPerVisitor: 9 }));
+  await assert.rejects(service.startForPerson("x", "v"), status(502));
+  console.error = original;
+  assert.deepEqual(lines, [["model call failed", "SyntaxError", undefined]]);
 });
 
 test("only the person's key can tick an item, add a reply or delete", async () => {
@@ -98,7 +142,7 @@ test("only the person's key can tick an item, add a reply or delete", async () =
   const { key } = await service.startForPerson("x", "v");
   const { keys } = await service.read(key);
   for (const other of [keys!.agent, keys!.view]) {
-    await assert.rejects(service.setChecked(other, 1, true), status(403));
+    await assert.rejects(service.setChecked(other, 1, true, SEEN), status(403));
     await assert.rejects(service.pasteReply(other, "r", "v"), status(403));
     await assert.rejects(service.remove(other), status(403));
     const seen = await service.read(other);
@@ -108,9 +152,9 @@ test("only the person's key can tick an item, add a reply or delete", async () =
   }
   await assert.rejects(service.report(keys!.view, { item: 1, status: "done" }), status(403));
   await assert.rejects(service.report(key, { item: 1, status: "done" }), status(403));
-  const ticked = await service.setChecked(key, 1, true);
+  const ticked = await service.setChecked(key, 1, true, SEEN);
   assert.equal(ticked.items[0].checked, true);
-  assert.equal((await service.setChecked(key, 1, false)).items[0].checked, false);
+  assert.equal((await service.setChecked(key, 1, false, SEEN)).items[0].checked, false);
 });
 
 test("a check started by an AI gives out no key that can tick an item", async () => {
@@ -120,8 +164,8 @@ test("a check started by an AI gives out no key that can tick an item", async ()
   assert.match(started.view, /^v_/);
   assert.equal(JSON.stringify(started).includes("p_"), false);
   assert.equal((await service.read(started.view)).startedBy, "ai");
-  await assert.rejects(service.setChecked(started.key, 1, true), status(403));
-  await assert.rejects(service.setChecked(started.view, 1, true), status(403));
+  await assert.rejects(service.setChecked(started.key, 1, true, SEEN), status(403));
+  await assert.rejects(service.setChecked(started.view, 1, true, SEEN), status(403));
   await service.remove(started.view);
   await assert.rejects(service.read(started.key), status(404));
 });
@@ -132,7 +176,7 @@ test("reports: labels come from our rules, ticked items are locked, and finishin
   const { agent, view } = (await service.read(key)).keys!;
   assert.equal((await service.report(agent, { item: 1, status: "done" })).label, "Only claimed");
   assert.equal((await service.report(agent, { item: 1, status: "done", evidence: "https://example.com/c" })).label, "Shown");
-  await service.setChecked(key, 2, true);
+  await service.setChecked(key, 2, true, SEEN);
   await assert.rejects(service.report(agent, { item: 2, status: "not_done" }), status(409));
   await assert.rejects(service.report(agent, { item: 99, status: "done" }), status(404));
   plan.findings = [{ id: 1, saysDone: true, claimQuote: "The contact form is done." }];
@@ -195,11 +239,11 @@ test("empty and oversized text is refused before anything is spent", async () =>
   assert.equal(calls.list, 0);
 });
 
-test("settings: pasting is off unless it is exactly on, and bad numbers fall back", () => {
+test("settings: pasting is off unless it is exactly on, and an unreadable limit means none", () => {
   assert.deepEqual(settingsFromEnv({}), { pasting: false, checksPerDay: 200, checksPerVisitor: 20 });
   assert.equal(settingsFromEnv({ PASTING: "true" }).pasting, false);
   assert.equal(settingsFromEnv({ PASTING: "on", CHECKS_PER_DAY: "0" }).checksPerDay, 0);
-  assert.equal(settingsFromEnv({ CHECKS_PER_DAY: "lots" }).checksPerDay, 200);
+  assert.equal(settingsFromEnv({ CHECKS_PER_DAY: "50/day" }).checksPerDay, 0);
 });
 
 test("the public data API can reach none of the tables", async () => {
