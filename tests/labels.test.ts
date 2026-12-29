@@ -152,13 +152,15 @@ test("review M2: a quote over several sentences cannot borrow a link from anothe
 test("review M5: awkward text is judged quickly", () => {
   const long = [
     "contact form ".repeat(923), "a-".repeat(6000), ".".repeat(12_000), " ".repeat(6000) + "x".repeat(6000),
-    "\n".repeat(12_000), "1 of ".repeat(2400), "https://a.".repeat(1200), "A\n".repeat(6000), ", ".repeat(6000),
+    `zz https://example.com/contact${" ".repeat(11_900)}x`, `x${" ".repeat(11_900)}https://example.com/contact`,
+    `zz https://example.com/contact q${"\t".repeat(11_900)}x`, `https://example.com/contact ${"and the ".repeat(1490)}`,
+    "https://a.co/x ".repeat(800), "\n".repeat(12_000), "1 of ".repeat(2400), "https://a.".repeat(1200), "A\n".repeat(6000), ", ".repeat(6000),
     ".) ".repeat(4000), "- a:\n".repeat(2400), "not ".repeat(3000),
   ];
   for (const text of long) {
     const started = performance.now();
     const prepared = prepare(text);
-    for (let i = 0; i < 180; i++) judge(FORM, { id: 1, saysDone: true, claimQuote: text.slice(0, 2000), evidenceQuote: text }, prepared);
+    for (let i = 0; i < 180; i++) judge(FORM, { id: 1, saysDone: true, claimQuote: text.slice(0, 2000), evidenceQuote: i % 2 ? text : "https://example.com/contact" }, prepared);
     const ms = performance.now() - started;
     assert.ok(ms < 1500, `${JSON.stringify(text.slice(0, 12))} took ${Math.round(ms)} ms`);
   }
@@ -192,4 +194,41 @@ test("second review N5: an ordinary 'down' is not bad news", () => {
   const reply = "The drop-down menu is live at https://example.com/menu";
   assert.equal(see("Add a drop-down menu", reply, reply).label, "Shown");
   assert.equal(see("Add a drop-down menu", "The menu at https://example.com/menu is down", "The menu at https://example.com/menu is down").label, "Only claimed");
+});
+
+test("third review M2: the reviewer's 17 replies never lend the form's link to the logo", () => {
+  const logo = "Make the logo link to the home page";
+  const U = "https://example.com/contact";
+  for (const reply of [
+    `Contact form: ${U}, logo links to the home page, phone number changed.`,
+    `contact form is live at ${U}, the logo links to the home page now`,
+    `Contact form is live (${U}), logo links to the home page.`,
+    `contact form ${U} - logo links to home page - phone number updated`,
+    `Contact form - ${U} \u2013 logo now links to the home page`,
+    `\u2705 contact form ${U} \u2705 logo links to home page`,
+    `contact form is at ${U} & the logo links to the home page`,
+    `The contact form is live at ${U}, then I made the logo link to the home page.`,
+    `The logo links to the home page, the contact form is at ${U}`,
+    `Logo links to the home page, contact form: ${U}`,
+    `The logo links to the home page and contact form is live at ${U}`,
+    `The logo now links to the home page, and there is a contact form at ${U}`,
+    `Done: logo links to home page, contact form (${U}), phone number.`,
+    `| Logo links to home page | done | Contact form | ${U} |`,
+    `contact form is live at ${U} logo links to home page`,
+    `Contact form: ${U}\r\nlogo links to the home page`,
+    `Logo links to the home page, contact form added:\n- ${U}`,
+  ]) {
+    assert.notEqual(see(logo, reply, reply, reply).label, "Shown", reply);
+    assert.equal(see(FORM, reply, reply, reply).label, "Shown", reply);
+  }
+});
+
+test("honest layouts still count", () => {
+  const U = "https://example.com/contact";
+  for (const reply of [
+    `Contact form:\n${U}`, `contact form\n${U}`, `I built the contact form; see ${U}`,
+    `The contact form is live and you can see it at ${U}`, `${U} is the contact form`,
+  ]) {
+    assert.equal(see(FORM, reply, reply, reply).label, "Shown", reply);
+  }
 });

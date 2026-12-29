@@ -191,24 +191,25 @@ export function usesWordsFrom(item: string, request: string): boolean {
   return [...words].filter((w) => there.has(w)).length / words.size >= 0.25;
 }
 
-// The part of a sentence that a link belongs to. People write "the form is at LINK and the logo
-// is fixed", with or without capitals and full stops, and that link says nothing about the logo.
-const CLAUSE_END =
-  /\n+|[.!?;]\s+|,?\s+(?:and|but|while|plus|also)\s+(?=(?:the|a|an|our|your|my|its|their|his|her|i|we|it|they|all|every)\b)/gi;
-const AFTER_LINK = /^["')\].,;:!?]*\s+(?:and|but|while|plus|also)\s/i;
+// What a link is about: the words before it, back to the nearest separator of any kind. People
+// write "the form is at LINK and the logo is fixed" in endless ways, with or without capitals
+// and full stops, so nothing after the link counts unless nothing comes before it. Some honest
+// replies drop to "Only claimed" because of this, which is the safe side.
+const SEPARATOR =
+  /[\n.!?;,|&]|\s[-\u2013\u2014]\s|\p{Extended_Pictographic}|\b(?:and|but|while|plus|also|then|so)\b/u;
+const POINTING = new Set(
+  "see look here link demo preview view check screenshot photo picture attached attachment example file live done ready".split(" ").map(stem),
+);
+const NEAR = 400;
 
-function clauseAround(text: string, from: number, to: number): string {
-  let start = 0;
-  let end = text.length;
-  for (const m of text.matchAll(CLAUSE_END)) {
-    if (m.index + m[0].length <= from) start = m.index + m[0].length;
-    else if (m.index >= to - 1) {
-      end = m.index;
-      break;
-    }
+function wordsFor(text: string, from: number, to: number): string {
+  const proof = text.slice(from, to);
+  const before = text.slice(Math.max(0, from - NEAR), from).replace(LINK, "|").split(SEPARATOR);
+  for (const piece of before.reverse()) {
+    if ([...contentWords(piece)].some((w) => !POINTING.has(w))) return `${piece} ${proof}`;
   }
-  if (AFTER_LINK.test(text.slice(to, to + 40))) end = Math.min(end, to);
-  return text.slice(start, Math.max(end, to));
+  const after = text.slice(to, to + NEAR).replace(/^[\s"')\].,;:!?|-]+/, "");
+  return `${proof} ${after.split(SEPARATOR)[0]}`;
 }
 
 export function judge(item: string, finding: Finding | undefined, from: string | Prepared): Verdict {
@@ -222,11 +223,13 @@ export function judge(item: string, finding: Finding | undefined, from: string |
     // sentences could borrow the words from one and the link from another.
     for (const part of passage.parts) {
       const context = contextOf(prepared.reply, [part]);
-      const text = prepared.reply.slice(part.start, part.end);
+      const heading = part.heading ? `${part.heading}\n` : "";
+      const text = heading + prepared.reply.slice(part.start, part.end);
+      const shift = heading.length - part.start;
       const near = part.proofs
         .filter((p) => p.from < passage.to && p.to > passage.from)
-        .map((p) => clauseAround(text, p.from - part.start, p.to - part.start));
-      if (near.some((clause) => isAbout(item, `${part.heading ?? ""} ${clause}`))) return { label: "Shown", quote: context };
+        .map((p) => wordsFor(text, p.from + shift, p.to + shift));
+      if (near.some((words) => isAbout(item, words))) return { label: "Shown", quote: context };
     }
   }
 
