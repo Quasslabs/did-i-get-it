@@ -162,7 +162,7 @@ test("a check started by an AI gives out no key that can tick an item", async ()
   const started = await service.startForAgent("x", "v");
   assert.match(started.key, /^a_/);
   assert.match(started.view, /^v_/);
-  assert.equal(JSON.stringify(started).includes("p_"), false);
+  assert.doesNotMatch(JSON.stringify(started), /"p_/);
   assert.equal((await service.read(started.view)).startedBy, "ai");
   await assert.rejects(service.setChecked(started.key, 1, true, SEEN), status(403));
   await assert.rejects(service.setChecked(started.view, 1, true, SEEN), status(403));
