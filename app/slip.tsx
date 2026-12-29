@@ -1,0 +1,181 @@
+"use client";
+
+import { useState } from "react";
+import type { State } from "../lib/service.ts";
+import { gapMessage, MEANING } from "../lib/words.ts";
+import { Box, Legend, type Mark } from "./parts.tsx";
+
+type Kind = "yours" | "shared" | "sample";
+const NAMES: Record<Kind, string> = { yours: "Your copy", shared: "Shared copy", sample: "Sample copy" };
+
+export function CopyButton({ text, children }: { text: string; children: string }) {
+  const [said, setSaid] = useState("");
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setSaid("Copied");
+        } catch {
+          setSaid("Could not copy. Select the text instead.");
+        }
+        setTimeout(() => setSaid(""), 2500);
+      }}
+    >
+      <span aria-live="polite">{said || children}</span>
+    </button>
+  );
+}
+
+const LINK = /https?:\/\/[^\s<>"')\]]+/gi;
+
+// The whole address stays visible, so nobody has to guess where a link goes.
+function WithLinks({ text }: { text: string }) {
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  for (const m of text.matchAll(LINK)) {
+    const url = m[0].replace(/[.,;:!?]+$/, "");
+    parts.push(
+      text.slice(at, m.index),
+      <a key={m.index} href={url} target="_blank" rel="noopener noreferrer nofollow">
+        {url}
+      </a>,
+    );
+    at = m.index + url.length;
+  }
+  return (
+    <>
+      {parts}
+      {text.slice(at)}
+    </>
+  );
+}
+
+const linksIn = (text: string | null) => new Set((text?.match(LINK) ?? []).map((l) => l.replace(/[.,;:!?]+$/, "")));
+
+export function Slip({
+  state,
+  kind,
+  onTick,
+  busy = false,
+}: {
+  state: State;
+  kind: Kind;
+  onTick?: (n: number, checked: boolean) => void;
+  busy?: boolean;
+}) {
+  const reported = state.finished || state.reply !== null || state.items.some((i) => i.source !== null);
+  const gaps = state.items.filter((i) => i.ask !== null);
+  const message = gapMessage(gaps);
+  const uses = new Map<string, number>();
+  for (const i of state.items) for (const l of linksIn(i.quote)) uses.set(l, (uses.get(l) ?? 0) + 1);
+
+  return (
+    <article className={`slip ${kind === "yours" ? "" : kind}`}>
+      <p className="copyname">
+        <span>{NAMES[kind]}</span>
+        <span>
+          {new Date(state.createdAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })}
+        </span>
+      </p>
+      <h1 className="update">{state.update}</h1>
+      <div className="row">
+        <CopyButton text={state.update}>Copy this update</CopyButton>
+        {reported && message && <CopyButton text={message}>Copy one message about every gap</CopyButton>}
+      </div>
+      {reported && (
+        <p className="hint" style={{ marginTop: "1rem", maxWidth: "58ch" }}>
+          &ldquo;Shown&rdquo; means they gave you something to look at. It does not mean it is right.
+          {kind === "yours" && " Look for yourself, then tick the box."}
+        </p>
+      )}
+
+      <ol className="items">
+        {state.items.map((item) => {
+          const mark: Mark = item.checked ? "You checked it" : item.label;
+          const again = Math.max(0, ...[...linksIn(item.quote)].map((l) => uses.get(l) ?? 0));
+          return (
+            <li className="item" key={item.n}>
+              {onTick ? (
+                <button
+                  type="button"
+                  className="box"
+                  role="checkbox"
+                  aria-checked={item.checked}
+                  aria-label={`I checked this myself: ${item.text}`}
+                  disabled={busy}
+                  onClick={() => onTick(item.n, !item.checked)}
+                >
+                  <Box mark={reported || item.checked ? mark : "Not mentioned"} />
+                </button>
+              ) : (
+                <span className="box">
+                  <Box mark={mark} />
+                </span>
+              )}
+              <div className="body">
+                <h3>{item.text}</h3>
+                {(reported || item.checked) && (
+                  <p>
+                    <span className="label">{mark}.</span> {MEANING[mark]}
+                  </p>
+                )}
+                {item.quote && (
+                  <blockquote className={item.quote.length > 400 ? "long" : undefined} tabIndex={item.quote.length > 400 ? 0 : undefined}>
+                    <WithLinks text={item.quote} />
+                  </blockquote>
+                )}
+                {item.note && <p>Their note: {item.note}</p>}
+                {again > 2 && <p className="hint">The same link was given for {again} items.</p>}
+                {!item.checked && (
+                  <p>
+                    <strong>Try this:</strong> {item.howToCheck}
+                  </p>
+                )}
+                {reported && item.ask && (
+                  <details>
+                    <summary>Ask them about it</summary>
+                    <p className="message">{item.ask}</p>
+                    <CopyButton text={item.ask}>Copy this message</CopyButton>
+                  </details>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </article>
+  );
+}
+
+export function Source({ state }: { state: State }) {
+  return (
+    <>
+      <section>
+        <h2>What was asked for</h2>
+        <p className="pasted" tabIndex={0} role="region" aria-label="What was asked for">
+          {state.request}
+        </p>
+        <p>
+          {state.startedBy === "person"
+            ? "A person started this check and pasted this text. Our list was made from it before any reply was read."
+            : "An AI started this check and sent this text. It could have shortened it, so compare it with what you really asked for."}
+        </p>
+      </section>
+      {state.reply && (
+        <section>
+          <h2>What they said</h2>
+          <p className="pasted" tabIndex={0} role="region" aria-label="What they said">
+            {state.reply}
+          </p>
+        </section>
+      )}
+      <section>
+        <h2>What the boxes mean</h2>
+        <Legend />
+        <p>Our list is made with an AI model and can miss something. Compare it with the request above.</p>
+      </section>
+    </>
+  );
+}

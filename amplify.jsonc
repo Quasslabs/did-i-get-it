@@ -5,8 +5,16 @@
     "preview": {}
   },
   "deploy": {
-    "install": "npm ci",
+    // Install scripts from packages do not run in the build.
+    "install": "npm ci --ignore-scripts",
     "build": "npx @aws-amplifygen3/adapter-nextjs",
     "output_directory": ".amplify"
+  },
+  "backend": {
+    // Nobody signs in to this app, so the sign-up address that comes with the backend is closed.
+    "auth": {
+      "appName": "Did I get it",
+      "emailAndPassword": { "enabled": false }
+    }
   }
 }
