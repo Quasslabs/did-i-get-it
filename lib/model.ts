@@ -3,9 +3,9 @@ import { z } from "zod";
 import { usesWordsFrom, type Finding } from "./labels.ts";
 
 // The model is this one setting, AI_MODEL_ID. The environment's role must allow the same model:
-// see the README.
+// see the README. The "us." keeps the text people paste in the United States.
 export const modelFrom = (env: Record<string, string | undefined>): string =>
-  env.AI_MODEL_ID || env.BEDROCK_MODEL_ID || "global.anthropic.claude-haiku-4-5-20251001-v1:0";
+  env.AI_MODEL_ID || env.BEDROCK_MODEL_ID || "us.anthropic.claude-haiku-4-5-20251001-v1:0";
 export const MODEL_ID = modelFrom(process.env);
 
 export const MAX_ITEMS = 60;

@@ -233,7 +233,7 @@ test("items the person never asked for, and repeats, are left off the list", asy
 });
 
 test("the model is one setting, and Haiku 4.5 without it", () => {
-  const haiku = "global.anthropic.claude-haiku-4-5-20251001-v1:0";
+  const haiku = "us.anthropic.claude-haiku-4-5-20251001-v1:0";
   assert.equal(modelFrom({}), haiku);
   assert.equal(modelFrom({ AI_MODEL_ID: "" }), haiku);
   assert.equal(modelFrom({ BEDROCK_MODEL_ID: "from-connection" }), "from-connection");

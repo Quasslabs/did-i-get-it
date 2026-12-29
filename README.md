@@ -28,10 +28,10 @@ Then two things make it take effect:
 1. The environment's role allows only one model. In its policy `did-i-get-it-only`, change the `OneModel` resources to the profile you want and the models behind it. This lists them: `aws bedrock get-inference-profile --inference-profile-identifier us.amazon.nova-lite-v1:0`
 2. Deploy again.
 
-For Haiku 4.5 the setting is `global.anthropic.claude-haiku-4-5-20251001-v1:0`. "Global" means AWS may run it in any of its regions.
+For Haiku 4.5 the setting is `us.anthropic.claude-haiku-4-5-20251001-v1:0`. Keep the `us.` at the front: it holds people's text in the United States. The `global.` one costs 10% less, but AWS may run it anywhere, and one test call ran in Melbourne.
 
 ## What a check costs
 
 A check is two model calls: one for the request and one for the reply. On the 20 made-up pairs that is about $0.005 with Haiku 4.5 and $0.0002 with Nova Lite.
 
-The largest check allowed costs more. These limits hold it down: 12,000 characters and 24,000 bytes for each text, 3,000 tokens for each answer, and a second try only for short texts. `CHECKS_PER_DAY` and `CHECKS_PER_VISITOR` limit how many can run.
+The largest check allowed can cost about $0.10. These limits hold it there: 12,000 characters and 24,000 bytes for each text, 3,000 tokens for each answer, and a second try only for short texts. `CHECKS_PER_DAY` and `CHECKS_PER_VISITOR` limit how many can run.
