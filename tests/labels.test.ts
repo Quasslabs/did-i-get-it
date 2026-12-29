@@ -1,66 +1,295 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { judge } from "../lib/labels.ts";
+import { sample } from "../lib/sample.ts";
+import { gapMessage } from "../lib/words.ts";
+import { isAbout, judge, judgeReport, passageFor, prepare } from "../lib/labels.ts";
 
-const reply =
-  "The form is live at https://example.com/contact. The logo links home. 12 tests passed. I\u2019ve updated the footer.";
-const see = (evidenceQuote: string | null, claimQuote: string | null = null, text = reply) =>
-  judge({ id: 1, claimQuote, evidenceQuote }, text);
+const see = (item: string, reply: string, evidenceQuote: string | null, claimQuote: string | null = null, saysDone = true) =>
+  judge(item, { id: 1, saysDone, claimQuote, evidenceQuote }, reply);
 
-test("a link, a picture and a passing test count are Shown", () => {
-  assert.equal(see("live at https://example.com/contact").label, "Shown");
-  assert.equal(see("12 tests passed").label, "Shown");
-  assert.equal(see("see before-after.png", null, "It is done, see before-after.png").label, "Shown");
-  assert.equal(see("12/12 tests pass", null, "Now 12/12 tests pass.").label, "Shown");
-});
+const FORM = "Add a contact form";
 
-test("a claim with nothing to look at is Only claimed", () => {
-  assert.deepEqual(see(null, "logo links home"), { label: "Only claimed", quote: "The logo links home." });
-  assert.equal(see("The logo links home.").label, "Only claimed");
-});
-
-test("evidence the model invented is never Shown or displayed", () => {
-  assert.deepEqual(see("https://example.com/fake"), { label: "Not mentioned", quote: null });
-  assert.deepEqual(see("https://example.com/fake", "The logo links home."), {
-    label: "Only claimed",
-    quote: "The logo links home.",
-  });
-  assert.equal(see("The logo links home.", "Make the logo link home").quote, "The logo links home.");
-});
-
-test("failing, empty, planned and unusable evidence is never Shown", () => {
-  for (const text of [
-    "12 tests failed.",
-    "0 tests passed.",
-    "3/12 tests pass.",
-    "12 tests passed, 2 failed.",
-    "I will move it from prices.pdf later.",
-    "The page at https://example.com/book is not ready.",
-    "You can see it at https://x",
-    "You can see it at https://)",
+test("a link, a file and a full passing test count can be Shown", () => {
+  for (const reply of [
+    "The contact form is live at https://example.com/contact.",
+    "The contact form is done, see contact-form.png",
+    "The contact form is done and 12/12 tests pass.",
+    "The contact form is done: 12 of 12 tests passed.",
+    "The contact form is done, 12 tests passed.",
   ]) {
-    assert.notEqual(see(text, null, text).label, "Shown", text);
+    assert.equal(see(FORM, reply, reply).label, "Shown", reply);
   }
 });
 
-test("the passage is copied from the reply, with the whole link", () => {
-  const text = "Look: https://example.com/Abc-book is up. Bye.";
-  assert.equal(see("HTTPS://EXAMPLE.COM/ABC", null, text).quote, "Look: https://example.com/Abc-book is up.");
-  assert.equal(see("https://example.com/Ab", null, text).label, "Not mentioned");
+test("PR 1 item 1: part of the tests passing is never Shown", () => {
+  for (const count of [
+    "3 of 12 tests passed", "3 out of 12 tests passed", "3/12 tests pass", "one of 12 tests passed",
+    "3 of the 12 tests passed", "0 tests passed", "12 tests passed, 2 failed",
+  ]) {
+    const reply = `The contact form is built and ${count}.`;
+    assert.notEqual(see(FORM, reply, reply).label, "Shown", count);
+    assert.notEqual(see(FORM, reply, count).label, "Shown", count);
+  }
 });
 
-test("a negated claim is displayed with its negation", () => {
-  const text = "Hello. I do not think the contact form is done yet. Bye.";
-  assert.equal(see(null, "contact form is done", text).quote, "I do not think the contact form is done yet.");
+test("PR 1 item 2: a line break or a heading cannot hide a 'not'", () => {
+  for (const reply of [
+    "The contact form is not\nready: https://example.com/contact",
+    "Not done yet:\n- Contact form: https://example.com/contact\n- Logo",
+    "Not done yet:\n- Logo\n- Contact form: https://example.com/contact",
+    "I have not finished some parts, e.g. the contact form at https://example.com/contact",
+  ]) {
+    const got = see(FORM, reply, "https://example.com/contact");
+    assert.equal(got.label, "Only claimed", reply);
+    assert.match(got.quote ?? "", /not/i, reply);
+  }
 });
 
-test("scraps, blanks and missing findings are Not mentioned", () => {
-  assert.equal(judge(undefined, reply).label, "Not mentioned");
-  assert.equal(judge({ id: 1 }, reply).label, "Not mentioned");
-  assert.equal(see(" ", "").label, "Not mentioned");
-  assert.equal(see(null, "a").label, "Not mentioned");
+test("PR 1 item 3: a link next to another item in the same sentence does not count", () => {
+  const reply = "The contact form is live at https://example.com/contact, and the logo links to the home page.";
+  assert.equal(see("Make the logo link to the home page", reply, "the logo links to the home page").label, "Only claimed");
+  assert.equal(see(FORM, reply, "The contact form is live at https://example.com/contact").label, "Shown");
 });
 
-test("curly and straight apostrophes match", () => {
-  assert.equal(see(null, "I've updated the footer").label, "Only claimed");
+test("PR 1 item 5: a link the model pairs with the wrong item is not Shown", () => {
+  const reply = "The booking page is ready: https://example.com/book. The holiday banner is gone.";
+  const wrong = see("Take the holiday banner off the home page", reply, "https://example.com/book", "The holiday banner is gone.");
+  assert.deepEqual(wrong, { label: "Only claimed", quote: "The holiday banner is gone." });
+  const prices = "The price list is now a proper page: https://example.com/prices.";
+  assert.equal(see("Make prices easy for Dana to change without help", prices, prices).label, "Only claimed");
+  assert.equal(isAbout("Move the price list to a real page", prices), true);
+});
+
+test("PR 1 item 7: planned, broken and removed work is not Shown", () => {
+  for (const reply of [
+    "I am going to put the contact form at https://example.com/contact.",
+    "The contact form at https://example.com/contact is broken.",
+    "I removed contact-form.pdf from the site.",
+    "The contact form will be at https://example.com/contact later.",
+    "The contact form isn\u2019t ready, https://example.com/contact",
+  ]) {
+    assert.notEqual(see(FORM, reply, reply).label, "Shown", reply);
+  }
+});
+
+test("PR 1 item 8: a short file name is still found", () => {
+  assert.equal(see("Add a map", "Map added: map.png", "map.png").label, "Shown");
+});
+
+test("PR 1 item 10: a claim that holds the link itself is Shown", () => {
+  const reply = "The contact form is ready to look at: https://example.com/contact. You can try it.";
+  assert.equal(see(FORM, reply, null, "The contact form is ready to look at: https://example.com/contact.").label, "Shown");
+});
+
+test("words that are not in the reply are never shown or counted", () => {
+  const reply = "The logo links home now.";
+  assert.deepEqual(see(FORM, reply, "https://example.com/contact"), { label: "Not mentioned", quote: null });
+  assert.equal(passageFor("https://EXAMPLE.com/c", prepare("See https://example.com/contact.")), null);
+  assert.equal(judge(FORM, undefined, reply).label, "Not mentioned");
+  assert.equal(see(FORM, reply, " ", "a").label, "Not mentioned");
+});
+
+test("unusable links are not Shown", () => {
+  for (const link of ["https://x", "https://)", "http://localhost/contact"]) {
+    const reply = `The contact form is at ${link}`;
+    assert.equal(see(FORM, reply, reply).label, "Only claimed", link);
+  }
+});
+
+test("Not finished needs both the model and the words to say so", () => {
+  const reply = "The contact form is not done yet.";
+  assert.equal(see(FORM, reply, null, reply, false).label, "Not finished");
+  assert.equal(see(FORM, reply, null, reply, true).label, "Only claimed");
+  assert.equal(see(FORM, "The contact form is done.", null, "The contact form is done.", false).label, "Only claimed");
+});
+
+test("an AI's own report follows the same rules", () => {
+  assert.equal(judgeReport("done", "https://example.com/contact", "").label, "Shown");
+  assert.equal(judgeReport("done", "", "trust me").label, "Only claimed");
+  assert.equal(judgeReport("done", "it works", "").label, "Only claimed");
+  assert.equal(judgeReport("done", "https://example.com/contact", "not live yet").label, "Only claimed");
+  assert.equal(judgeReport("done", "3 of 12 tests passed", "").label, "Only claimed");
+  assert.equal(judgeReport("partly_done", "https://example.com/contact", "").label, "Not finished");
+  assert.equal(judgeReport("not_done", "", "").label, "Not finished");
+});
+
+test("the sample shows every kind of label, and its gaps make one message", () => {
+  assert.deepEqual(sample.items.map((i) => i.label), [
+    "Shown", "Shown", "Only claimed", "Not finished", "Shown", "Only claimed", "Not mentioned", "Not mentioned",
+  ]);
+  const message = gapMessage(sample.items.filter((i) => i.ask)) ?? "";
+  assert.equal(message.match(/^- /gm)?.length, 5);
+  assert.equal(gapMessage([]), null);
+});
+
+test("list lines without full stops stay apart, and a wrapped line stays whole", () => {
+  const list = "Managers can download all orders whenever they like, sample file orders-download.csv\nGift cards are blocked, we are waiting for the bank";
+  assert.equal(see("Let managers download all orders", list, "sample file orders-download.csv").label, "Shown");
+  const wrapped = "To be honest with you the contact form on the new web site is still not\nReady: https://example.com/contact";
+  assert.equal(see(FORM, wrapped, "https://example.com/contact").label, "Only claimed");
+});
+
+test("'all done' says nothing about one item", () => {
+  const reply = "All done! Everything on your list is finished.";
+  assert.equal(see(FORM, reply, null, "Everything on your list is finished.").label, "Not mentioned");
+  assert.equal(see(FORM, "Everything about the contact form is finished.", null, "Everything about the contact form is finished.").label, "Only claimed");
+});
+
+test("some tests failing is Not finished, whatever the model says", () => {
+  const reply = "9 of 14 login tests passed.";
+  assert.equal(see("Make sure all login tests pass", reply, null, reply, true).label, "Not finished");
+  assert.equal(see("Make sure all login tests pass", "14 of 14 login tests passed.", "14 of 14 login tests passed.").label, "Shown");
+});
+
+test("review M2: a quote over several sentences cannot borrow a link from another one", () => {
+  const reply = "Contact form: https://example.com/contact\nThe logo links to the home page.";
+  const logo = "Make the logo link to the home page";
+  assert.equal(see(logo, reply, "https://example.com/contact\nThe logo links to the home page.").label, "Only claimed");
+  assert.equal(see(logo, reply, reply, reply).label, "Only claimed");
+  assert.deepEqual(see(FORM, reply, reply), { label: "Shown", quote: "Contact form: https://example.com/contact" });
+});
+
+test("review M5: awkward text is judged quickly", () => {
+  const long = [
+    "contact form ".repeat(923), "a-".repeat(6000), ".".repeat(12_000), " ".repeat(6000) + "x".repeat(6000),
+    `zz https://example.com/contact${" ".repeat(11_900)}x`, `x${" ".repeat(11_900)}https://example.com/contact`,
+    `zz https://example.com/contact q${"\t".repeat(11_900)}x`, `https://example.com/contact ${"and the ".repeat(1490)}`,
+    "https://a.co/x ".repeat(800), "\n".repeat(12_000), "1 of ".repeat(2400), "https://a.".repeat(1200), "A\n".repeat(6000), ", ".repeat(6000),
+    ".) ".repeat(4000), "- a:\n".repeat(2400), "not ".repeat(3000),
+  ];
+  for (const text of long) {
+    const started = performance.now();
+    const prepared = prepare(text);
+    for (let i = 0; i < 180; i++) judge(FORM, { id: 1, saysDone: true, claimQuote: text.slice(0, 2000), evidenceQuote: i % 2 ? text : "https://example.com/contact" }, prepared);
+    const ms = performance.now() - started;
+    assert.ok(ms < 1500, `${JSON.stringify(text.slice(0, 12))} took ${Math.round(ms)} ms`);
+  }
+});
+
+test("review L7: Shown needs the model to say it is done, and more words count as unfinished", () => {
+  const reply = "The contact form is live at https://example.com/contact.";
+  assert.equal(judge(FORM, { id: 1, evidenceQuote: reply }, reply).label, "Only claimed");
+  for (const text of ["The contact form is missing from https://example.com/contact", "A draft contact form: https://example.com/contact"]) {
+    assert.equal(see(FORM, text, text).label, "Only claimed", text);
+  }
+});
+
+test("second review M2: a link belongs to its own clause, however the reply is written", () => {
+  const logo = "Make the logo link to the home page";
+  for (const reply of [
+    "contact form is live at https://example.com/contact. the logo links to the home page.",
+    "contact form: https://example.com/contact\nlogo links to the home page",
+    "Contact form: https://example.com/contact; the logo links to the home page.",
+    "The contact form is live at https://example.com/contact, and the logo links to the home page.",
+    "The contact form is live at https://example.com/contact and logo links to the home page.",
+    "The logo links to the home page and the contact form is live at https://example.com/contact",
+    "the logo links to the home page. the contact form is at https://example.com/contact",
+  ]) {
+    assert.equal(see(logo, reply, reply, reply).label, "Only claimed", reply);
+    assert.equal(see(FORM, reply, reply, reply).label, "Shown", reply);
+  }
+});
+
+test("second review N5: an ordinary 'down' is not bad news", () => {
+  const reply = "The drop-down menu is live at https://example.com/menu";
+  assert.equal(see("Add a drop-down menu", reply, reply).label, "Shown");
+  assert.equal(see("Add a drop-down menu", "The menu at https://example.com/menu is down", "The menu at https://example.com/menu is down").label, "Only claimed");
+});
+
+test("third review M2: the reviewer's 17 replies never lend the form's link to the logo", () => {
+  const logo = "Make the logo link to the home page";
+  const U = "https://example.com/contact";
+  for (const reply of [
+    `Contact form: ${U}, logo links to the home page, phone number changed.`,
+    `contact form is live at ${U}, the logo links to the home page now`,
+    `Contact form is live (${U}), logo links to the home page.`,
+    `contact form ${U} - logo links to home page - phone number updated`,
+    `Contact form - ${U} \u2013 logo now links to the home page`,
+    `\u2705 contact form ${U} \u2705 logo links to home page`,
+    `contact form is at ${U} & the logo links to the home page`,
+    `The contact form is live at ${U}, then I made the logo link to the home page.`,
+    `The logo links to the home page, the contact form is at ${U}`,
+    `Logo links to the home page, contact form: ${U}`,
+    `The logo links to the home page and contact form is live at ${U}`,
+    `The logo now links to the home page, and there is a contact form at ${U}`,
+    `Done: logo links to home page, contact form (${U}), phone number.`,
+    `| Logo links to home page | done | Contact form | ${U} |`,
+    `contact form is live at ${U} logo links to home page`,
+    `Contact form: ${U}\r\nlogo links to the home page`,
+    `Logo links to the home page, contact form added:\n- ${U}`,
+  ]) {
+    assert.notEqual(see(logo, reply, reply, reply).label, "Shown", reply);
+    // "Contact form - LINK - logo..." could be read either way, so nobody is credited.
+    const unclear = reply.startsWith("Contact form - ");
+    assert.equal(see(FORM, reply, reply, reply).label, unclear ? "Only claimed" : "Shown", reply);
+  }
+});
+
+test("fourth review M2: a link written before its description is not lent to the item above", () => {
+  const logo = "Make the logo link to the home page";
+  const U = "https://example.com/contact";
+  for (const reply of [
+    `The logo links to the home page. ${U} is the contact form.`,
+    `The logo links to the home page.\n${U} - contact form`,
+    `Logo links to the home page\n${U} (contact form)`,
+    `logo links to the home page, ${U} is the contact form`,
+    `Logo links to the home page, done, see ${U} for the contact form`,
+    "Logo links to the home page, file attached: invoice.pdf",
+    `Home page and logo link:\n- all done\n- ${U} is the contact form`,
+    `The logo links to the home page as well as the contact form at ${U}`,
+    `Logo links to the home page (contact form: ${U})`,
+    `logo links to home page / contact form ${U}`,
+    `Home page logo link and forms:\n- ${U} - contact form`,
+    `logo links to the home page. live demo of the contact form: ${U}`,
+  ]) {
+    assert.notEqual(see(logo, reply, reply, reply).label, "Shown", reply);
+  }
+});
+
+test("honest layouts still count", () => {
+  const U = "https://example.com/contact";
+  for (const reply of [
+    `Contact form:\n${U}`, `contact form\n${U}`, `I built the contact form; see ${U}`,
+    `The contact form is live and you can see it at ${U}`, `${U} is the contact form`, `${U} - contact form`,
+  ]) {
+    assert.equal(see(FORM, reply, reply, reply).label, "Shown", reply);
+  }
+});
+
+test("sixth review M2: punctuation after a link does not pull in the next item", () => {
+  const logo = "Make the logo link to the home page";
+  const U = "https://example.com/contact";
+  for (const reply of [
+    `I added the contact form, see ${U}, the logo links to the home page.`,
+    `contact form\n${U}, logo links to the home page`,
+    `contact form is finished, see ${U}. the logo links to the home page.`,
+  ]) {
+    assert.notEqual(see(logo, reply, reply, reply).label, "Shown", reply);
+    assert.equal(see(FORM, reply, reply, reply).label, "Shown", reply);
+  }
+});
+
+test("no mix of layouts and separators lends the form's link to the logo", () => {
+  const item = "Make the logo link to the home page";
+  const U = "https://example.com/contact";
+  const forms = [
+    `contact form: ${U}`, `the contact form is live at ${U}`, `contact form ${U}`, `contact form (${U})`,
+    `I added the contact form, see ${U}`, `contact form\n${U}`, `${U} is the contact form`, `contact form is done, link: ${U}`,
+    `you can see the contact form here: ${U}`, `contact form, see contact-form.png`, `contact form, 12 tests passed`,
+  ];
+  const logos = ["the logo links to the home page", "Logo links to the home page", "logo now links to home page, done", "I made the logo link to the home page"];
+  const joins = [". ", ", ", "; ", "\n", "\n\n", "\n- ", " - ", " \u2013 ", " and ", ", and ", " & ", " / ", " | ", ". Also, ", ", then ", " as well as ", "! ", " \u2705 ",
+    "\u2014", "\t", " \u2022 ", " AND ", " + ", " -> ", " \u2192 ", " 2) ", "\n* "];
+  const wrong: string[] = [];
+  let formShown = 0;
+  let total = 0;
+  for (const form of forms) for (const logo of logos) for (const join of joins) {
+    for (const reply of [form + join + logo, logo + join + form, `Hi,\n\n${form}${join}${logo}.\n\nBye`]) {
+      total += 1;
+      if (see(item, reply, reply, reply).label === "Shown") wrong.push(reply);
+      if (see(FORM, reply, reply, reply).label === "Shown") formShown += 1;
+    }
+  }
+  assert.deepEqual(wrong.slice(0, 12), [], `${wrong.length} of ${total}`);
+  assert.ok(formShown / total > 0.7, `the form itself was Shown in only ${formShown} of ${total}`);
 });

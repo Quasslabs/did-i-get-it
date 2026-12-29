@@ -1,0 +1,76 @@
+import type { Label } from "./labels.ts";
+
+export const MEANING: Record<Label | "You checked it", string> = {
+  Shown: "They gave you something to look at. That does not mean it is right.",
+  "Only claimed": "They said it is done and gave you nothing to look at.",
+  "Not finished": "They told you this is not done, or only partly done.",
+  "Not mentioned": "You asked for it and they said nothing about it.",
+  "You checked it": "You looked at it yourself.",
+};
+
+type Counted = { label: Label; checked: boolean };
+
+function list(parts: string[]): string {
+  return parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
+// One line a person can paste into a message. Written by rules, not by the model.
+export function updateLine(items: Counted[], reported: boolean, yours = true): string {
+  const total = items.length;
+  const asked = `You asked for ${total} ${total === 1 ? "thing" : "things"}.`;
+  if (!reported && !items.some((i) => i.checked)) return `${asked} No reply has been read yet.`;
+  const count = (label: Label) => items.filter((i) => !i.checked && i.label === label).length;
+  const checked = items.filter((i) => i.checked).length;
+  const say = (n: number, one: string, many: string) => (n === 0 ? [] : [`${n} ${n === 1 ? one : many}`]);
+  const parts = [
+    // On a shared copy "you" is somebody else, so it says only what happened.
+    ...(yours && checked ? [`you checked ${checked} yourself`] : []),
+    ...(yours ? [] : say(checked, "was ticked by hand", "were ticked by hand")),
+    ...say(count("Shown"), "has something to look at", "have something to look at"),
+    ...say(count("Only claimed"), "is only claimed", "are only claimed"),
+    ...say(count("Not finished"), "is not finished", "are not finished"),
+    ...say(count("Not mentioned"), "was not mentioned", "were not mentioned"),
+  ];
+  const line = list(parts);
+  return `${asked} ${line[0].toUpperCase()}${line.slice(1)}.`;
+}
+
+export function followUp(item: string, label: Label): string | null {
+  const thing = `"${item.replace(/[.\s]+$/, "")}"`;
+  switch (label) {
+    case "Shown":
+      return null;
+    case "Only claimed":
+      return `Thanks for the update. You said this is done: ${thing}. Could you send me a link or a picture so I can see it?`;
+    case "Not finished":
+      return `Thanks for telling me about this one: ${thing}. What is left to do, and when do you expect it to be ready?`;
+    case "Not mentioned":
+      return `Thanks for the update. I did not see anything about this: ${thing}. Is it done? If so, could you send me a link or a picture?`;
+  }
+}
+
+// Every gap in one message, for people who would rather send one email than five.
+export function gapMessage(items: { text: string; label: Label }[]): string | null {
+  const lines = (label: Label) =>
+    items.filter((i) => i.label === label).map((i) => `- ${i.text.replace(/[.\s]+$/, "")}`);
+  const groups = [
+    ["You said these are done. Could you send me a link or a picture for each?", lines("Only claimed")],
+    ["I did not see anything about these. Are they done?", lines("Not mentioned")],
+    ["You said these are not finished. What is left, and when do you expect them to be ready?", lines("Not finished")],
+  ] as const;
+  const parts = groups.filter(([, l]) => l.length > 0).map(([ask, l]) => `${ask}\n${l.join("\n")}`);
+  return parts.length === 0 ? null : `Thanks for the update.\n\n${parts.join("\n\n")}\n\nThank you!`;
+}
+
+export function aiInstructions(origin: string, key: string): string {
+  return `Report your work on my check, item by item, so I can see what I got.
+
+Use the MCP server at ${origin}/api/mcp
+Your AI key: ${key}
+
+1. Call get_check with the key to read my request and the list of items.
+2. Call report_item for every item: done, partly_done or not_done. For "done", add evidence I can look at, such as a full link, a file name or a test result.
+3. Call finish_check when every item is reported.
+
+If you cannot use MCP, use the web API described at ${origin}/connect`;
+}
