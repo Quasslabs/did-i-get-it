@@ -165,12 +165,18 @@ export function bedrockModel(send?: Send, modelId = MODEL_ID, usage?: Usage): Mo
       if (isEnglish === false && !hasEverydayEnglish(request)) throw new NotEnglishError("The request is not in English.");
       if (items.length > MAX_ITEMS) throw new TooMuchError(`The model listed ${items.length} items.`);
       const seen = new Set<string>();
+      let lost = 0;
       const theirs = items.filter((item) => {
         const same = item.text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
         if (seen.has(same)) return false;
         seen.add(same);
-        return usesWordsFrom(item.text, request);
+        if (usesWordsFrom(item.text, request)) return true;
+        lost += 1;
+        return false;
       });
+      // An English footer under a Spanish message looks like English, but then the English items
+      // share no words with the request. Better to say so than to show part of a list.
+      if (isEnglish === false && lost > 0) throw new NotEnglishError("The request is not in English.");
       return theirs.map((item) => {
         const tip = clean(item.howToCheck, 240);
         return {

@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Db, Query, Row } from "./db.ts";
 import { judge, judgeReport, prepare, type Finding, type Label, type ReportStatus } from "./labels.ts";
 import { LIMITS } from "./limits.ts";
-import { NotEnglishError, TooMuchError, type Model } from "./model.ts";
+import { hasEverydayEnglish, NotEnglishError, TooMuchError, type Model } from "./model.ts";
 import { ENGLISH_ONLY, ENGLISH_ONLY_REPLY, followUp, freeChecks, RESET_WORDS, updateLine } from "./words.ts";
 
 // CHECKS_PER_DAY and CHECKS_PER_VISITOR count whole checks, a request and one reply. They are
@@ -21,6 +21,9 @@ export function settingsFromEnv(env: Record<string, string | undefined> = proces
     checksPerVisitor: whole(env.CHECKS_PER_VISITOR, 10),
   };
 }
+
+// What a page may promise one visitor. Never more than there is for everyone.
+export const checksToPromise = (s: Settings) => Math.min(s.checksPerVisitor, s.checksPerDay);
 
 export type Role = "person" | "viewer" | "agent";
 export type Item = {
@@ -89,8 +92,11 @@ const NOT_FOUND =
 // Mostly letters from another alphabet. Told apart here, before anything is spent. Languages
 // that share our alphabet are told apart by the model.
 export function otherAlphabet(value: string): boolean {
-  const letters = value.replace(/https?:\/\/\S+/gi, " ").match(/\p{L}/gu) ?? [];
-  return letters.length > 0 && letters.filter((l) => !/\p{Script=Latin}/u.test(l)).length > letters.length / 2;
+  const plain = value.normalize("NFKC").replace(/https?:\/\/\S+/gi, " ");
+  const letters = plain.match(/\p{L}/gu) ?? [];
+  const foreign = letters.filter((l) => !/\p{Script=Latin}/u.test(l)).length > letters.length / 2;
+  // "Please translate this into English" above a Japanese text is still an English request.
+  return foreign && !hasEverydayEnglish(plain);
 }
 
 const LATER_REPLY = "\n\n[Later reply]\n\n";

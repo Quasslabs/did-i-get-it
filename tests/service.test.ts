@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NotEnglishError, TooMuchError } from "../lib/model.ts";
-import { createService, otherAlphabet, settingsFromEnv } from "../lib/service.ts";
+import { checksToPromise, createService, otherAlphabet, settingsFromEnv } from "../lib/service.ts";
 import { setup } from "./helpers.ts";
 
 const status = (code: number) => (error: unknown) => (error as { status?: number }).status === code;
@@ -365,7 +365,10 @@ test("another alphabet is refused before anything is spent, for a request and fo
   await assert.rejects(service.pasteReply(key, chinese, "v"), /could not compare that reply/);
   assert.equal(calls.match, 0);
   assert.equal((await service.pasteReply(key, "The form is done.", "v")).items.length, 3);
-  for (const fine of ["Ask Zo\u00eb and Bj\u00f6rn for the r\u00e9sum\u00e9", "Add the \u5bff\u53f8 menu to the page", "12345", "\ud83d\udc4d"]) {
+  for (const fine of ["Ask Zo\u00eb and Bj\u00f6rn for the r\u00e9sum\u00e9", "Add the \u5bff\u53f8 menu to the page", "12345", "\ud83d\udc4d",
+    "\ud835\udc00\ud835\udc1d\ud835\udc1d \ud835\udc1a \ud835\udc1f\ud835\udc28\ud835\udc2b\ud835\udc26",
+    "Please translate this into English and add it to the menu:\n\u672c\u65e5\u306e\u304a\u3059\u3059\u3081\u306f\u713c\u304d\u9b5a\u5b9a\u98df\u3067\u3059\u3002\u3054\u98ef\u3068\u5473\u564c\u6c41\u304c\u4ed8\u304d\u307e\u3059\u3002\u5927\u76db\u308a\u306f\u4e94\u5341\u5186\u5897\u3057\u3067\u3059\u3002\u5b63\u7bc0\u306e\u91ce\u83dc\u3082\u9078\u3079\u307e\u3059\u3002\u304a\u6301\u3061\u5e30\u308a\u3082\u3067\u304d\u307e\u3059\u3002",
+  ]) {
     assert.equal(otherAlphabet(fine), false, fine);
   }
 });
@@ -381,4 +384,9 @@ test("a language the model reports as not English gets a clear message, never pa
   const { key } = await service.startForPerson("Add a form", "v");
   await assert.rejects(service.pasteReply(key, "Hola", "v"), /could not compare that reply/);
   assert.equal((await service.read(key)).reply, null);
+});
+
+test("a page never promises more checks than there are", () => {
+  assert.equal(checksToPromise(settingsFromEnv({})), 10);
+  assert.equal(checksToPromise(settingsFromEnv({ CHECKS_PER_VISITOR: "10", CHECKS_PER_DAY: "3" })), 3);
 });

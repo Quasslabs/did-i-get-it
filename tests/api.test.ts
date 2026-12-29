@@ -317,3 +317,13 @@ test("the model saying a text is not English is an error, and saying nothing abo
   assert.equal((await stub({ items }).model.listItems("Add a form")).length, 1);
   await assert.rejects(stub({ replyIsEnglish: false, findings: [] }).model.matchReply(["Add a form"], "x"), { name: "NotEnglishError" });
 });
+
+test("another language is never shown as part of a list, even above an English footer", async () => {
+  const items = ["Add a contact form", "Change the logo", "Update the Sunday hours"].map((text) => ({ text, howToCheck: "Look." }));
+  for (const request of [
+    "Hola Ana, a\u00f1ade un formulario de contacto, cambia el logo y actualiza el horario del domingo.\n\nThis email and any attachments are confidential. Please consider the environment and do not print this email unless you need to.",
+    "Kan du lave en ny side for os? Vi vil gerne have to nye billeder for menuen og have den klar for jul.",
+  ]) {
+    await assert.rejects(stub({ isEnglish: false, items }).model.listItems(request), { name: "NotEnglishError" }, request);
+  }
+});
