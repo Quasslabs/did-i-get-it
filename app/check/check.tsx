@@ -203,9 +203,9 @@ export function Check() {
           <section>
             <h2>Deleting this check</h2>
             <p>
-              This link can only read.{" "}
+              {state.role === "viewer" && "This link can only read. "}
               {state.startedBy === "ai"
-                ? "To erase the check, ask the AI that started it to delete it."
+                ? "To erase the check, ask the AI that started it to delete it. If that AI no longer has its key, nobody can erase it early."
                 : "To erase the check, ask the person who started it."}{" "}
               If nobody does, it closes on{" "}
               {new Date(state.expiresAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}.

@@ -139,7 +139,11 @@ function usableLink(raw: string): boolean {
 export function proofs(text: string): Proof[] {
   const found: Proof[] = [];
   const add = (m: RegExpMatchArray) => found.push({ from: m.index!, to: m.index! + m[0].length });
-  for (const m of text.matchAll(LINK)) if (usableLink(m[0])) add(m);
+  for (const m of text.matchAll(LINK)) {
+    // The full stop or comma after a link ends the sentence. It is not part of the link.
+    const link = m[0].replace(/[.,;:!?]+$/, "");
+    if (usableLink(link)) found.push({ from: m.index, to: m.index + link.length });
+  }
   if (!REMOVED.test(text)) for (const m of text.replace(LINK, (l) => " ".repeat(l.length)).matchAll(FILE)) add(m);
   for (const m of text.matchAll(TESTS)) {
     const partOfMore = /(?:\bof(?:\s+the)?|\/)\s*$/i.test(text.slice(Math.max(0, m.index - 16), m.index));

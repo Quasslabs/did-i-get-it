@@ -255,3 +255,40 @@ test("honest layouts still count", () => {
     assert.equal(see(FORM, reply, reply, reply).label, "Shown", reply);
   }
 });
+
+test("sixth review M2: punctuation after a link does not pull in the next item", () => {
+  const logo = "Make the logo link to the home page";
+  const U = "https://example.com/contact";
+  for (const reply of [
+    `I added the contact form, see ${U}, the logo links to the home page.`,
+    `contact form\n${U}, logo links to the home page`,
+    `contact form is finished, see ${U}. the logo links to the home page.`,
+  ]) {
+    assert.notEqual(see(logo, reply, reply, reply).label, "Shown", reply);
+    assert.equal(see(FORM, reply, reply, reply).label, "Shown", reply);
+  }
+});
+
+test("no mix of layouts and separators lends the form's link to the logo", () => {
+  const item = "Make the logo link to the home page";
+  const U = "https://example.com/contact";
+  const forms = [
+    `contact form: ${U}`, `the contact form is live at ${U}`, `contact form ${U}`, `contact form (${U})`,
+    `I added the contact form, see ${U}`, `contact form\n${U}`, `${U} is the contact form`, `contact form is done, link: ${U}`,
+    `you can see the contact form here: ${U}`, `contact form, see contact-form.png`, `contact form, 12 tests passed`,
+  ];
+  const logos = ["the logo links to the home page", "Logo links to the home page", "logo now links to home page, done", "I made the logo link to the home page"];
+  const joins = [". ", ", ", "; ", "\n", "\n\n", "\n- ", " - ", " \u2013 ", " and ", ", and ", " & ", " / ", " | ", ". Also, ", ", then ", " as well as ", "! ", " \u2705 "];
+  const wrong: string[] = [];
+  let formShown = 0;
+  let total = 0;
+  for (const form of forms) for (const logo of logos) for (const join of joins) {
+    for (const reply of [form + join + logo, logo + join + form, `Hi,\n\n${form}${join}${logo}.\n\nBye`]) {
+      total += 1;
+      if (see(item, reply, reply, reply).label === "Shown") wrong.push(reply);
+      if (see(FORM, reply, reply, reply).label === "Shown") formShown += 1;
+    }
+  }
+  assert.deepEqual(wrong.slice(0, 12), [], `${wrong.length} of ${total}`);
+  assert.ok(formShown / total > 0.7, `the form itself was Shown in only ${formShown} of ${total}`);
+});
