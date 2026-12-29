@@ -158,7 +158,7 @@ test("review M5: awkward text is judged quickly", () => {
   for (const text of long) {
     const started = performance.now();
     const prepared = prepare(text);
-    for (let i = 0; i < 180; i++) judge(FORM, { id: 1, saysDone: true, claimQuote: text.slice(0, 200), evidenceQuote: text }, prepared);
+    for (let i = 0; i < 180; i++) judge(FORM, { id: 1, saysDone: true, claimQuote: text.slice(0, 2000), evidenceQuote: text }, prepared);
     const ms = performance.now() - started;
     assert.ok(ms < 1500, `${JSON.stringify(text.slice(0, 12))} took ${Math.round(ms)} ms`);
   }

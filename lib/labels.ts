@@ -18,6 +18,7 @@ export type Finding = {
 export type Verdict = { label: Label; quote: string | null };
 
 const MIN_QUOTE = 8;
+const MAX_QUOTE = 2_000;
 const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
 const FILE = /\b[\w-]{1,80}\.(?:png|jpe?g|gif|webp|pdf|mp4|mov|docx?|xlsx?|csv)\b/gi;
@@ -101,7 +102,8 @@ type Passage = { context: string; from: number; to: number; parts: Prepared["par
 
 export function passageFor(quote: string | null | undefined, prepared: Prepared): Passage | null {
   const { reply, plain, parts } = prepared;
-  const q = normalise((quote ?? "").slice(0, reply.length + 100)).text;
+  if (!quote || quote.length > MAX_QUOTE) return null;
+  const q = normalise(quote).text;
   if (q === "" || (q.length < MIN_QUOTE && proofs(q).length === 0)) return null;
   let at = plain.text.indexOf(q);
   while (at !== -1) {
