@@ -21,7 +21,7 @@ export async function memoryDb() {
 
 export async function setup(options: Partial<Settings> & { items?: string[]; findings?: Finding[] } = {}) {
   const { pg, db } = await memoryDb();
-  const settings: Settings = { pasting: true, checksPerDay: 200, checksPerVisitor: 20, ...options };
+  const settings: Settings = { pasting: true, checksPerDay: 200, checksPerVisitor: 100, ...options };
   const calls = { list: 0, match: 0 };
   const plan = {
     items: options.items ?? ["Add a contact form", "Make the logo link to the home page", "Change the phone number"],

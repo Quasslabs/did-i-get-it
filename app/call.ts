@@ -1,3 +1,5 @@
+import { inLocalTime } from "../lib/words.ts";
+
 export async function call<T>(path: string, options: { method?: string; key?: string; body?: unknown } = {}): Promise<T> {
   let response: Response;
   try {
@@ -14,7 +16,7 @@ export async function call<T>(path: string, options: { method?: string; key?: st
   }
   const data = await response.json().catch(() => null);
   if (response.ok && data) return data as T;
-  if (data?.error) throw new Error(data.error);
+  if (data?.error) throw new Error(data.resetsAt ? inLocalTime(data.error, data.resetsAt) : data.error);
   throw new Error(
     response.status === 403
       ? "Our firewall stopped that text. This can happen when it holds code. Take the code out and try again."

@@ -6,6 +6,7 @@ import { StartForm } from "./start-form.tsx";
 export const dynamic = "force-dynamic";
 
 export default function Home() {
+  const { pasting, checksPerVisitor } = settingsFromEnv();
   return (
     <main className="wrap">
       <div className="hero">
@@ -15,7 +16,7 @@ export default function Home() {
             Paste what you asked for, then what they told you. You get your list back with a mark beside each thing.
           </p>
         </div>
-        <StartForm open={settingsFromEnv().pasting} max={LIMITS.text} />
+        <StartForm open={pasting} max={LIMITS.text} perDay={checksPerVisitor} />
         <section className="marks">
           <h2>What the marks mean</h2>
           <Legend />

@@ -62,7 +62,8 @@ export async function answer(work: () => Promise<unknown>): Promise<Response> {
     return Response.json((await work()) ?? { ok: true }, { headers });
   } catch (error) {
     if (error instanceof ServiceError) {
-      return Response.json({ error: error.message }, { status: error.status, headers });
+      const { message, status, resetsAt } = error;
+      return Response.json({ error: message, ...(resetsAt ? { resetsAt } : {}) }, { status, headers });
     }
     // Never log the error whole: a database error can carry the text someone pasted.
     const e = error as { name?: string; code?: string };

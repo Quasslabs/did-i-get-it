@@ -1,7 +1,12 @@
 import type { Metadata } from "next";
 import { LIMITS } from "../../lib/limits.ts";
+import { settingsFromEnv } from "../../lib/service.ts";
+import { freeChecks } from "../../lib/words.ts";
 
 export const metadata: Metadata = { title: "Connect an AI" };
+
+// Reads the limit from the running site's settings.
+export const dynamic = "force-dynamic";
 
 export default function Page() {
   return (
@@ -24,6 +29,14 @@ export default function Page() {
         <p>
           An AI can also start a check by itself. The page then says so, and nobody can tick boxes on it, because the AI
           would hold the key.
+        </p>
+      </section>
+      <section>
+        <h2>The daily limit</h2>
+        <p>
+          <strong>{freeChecks(settingsFromEnv().checksPerVisitor)}</strong> for each internet connection. No account
+          needed. A check an AI starts counts toward the limit of the connection the AI uses. An AI that runs in the
+          cloud may share that connection with other people. Reporting on a check you started does not count.
         </p>
       </section>
       <section>

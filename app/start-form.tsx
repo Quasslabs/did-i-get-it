@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { freeChecks } from "../lib/words.ts";
 import { call, messageOf } from "./call.ts";
 
-export function StartForm({ open, max }: { open: boolean; max: number }) {
+export function StartForm({ open, max, perDay }: { open: boolean; max: number; perDay: number }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -43,7 +44,7 @@ export function StartForm({ open, max }: { open: boolean; max: number }) {
         Paste what you asked for
       </label>
       <p className="hint" id="request-hint" style={{ marginBottom: "0.5rem" }}>
-        An email, a scope, or the prompt you gave an AI. You add their reply next.
+        An email, a scope, or the prompt you gave an AI. You add their reply next. English only for now.
       </p>
       <textarea
         id="request"
@@ -70,6 +71,9 @@ export function StartForm({ open, max }: { open: boolean; max: number }) {
         </button>
         <a href="/sample">See a sample first</a>
       </div>
+      <p style={{ marginTop: "1rem" }}>
+        <strong>{freeChecks(perDay)}.</strong> No account needed.
+      </p>
       <p className="status error" role="alert">
         {error}
       </p>

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { aiRoute, siteOrigin } from "../lib/ai.ts";
-import { answer, visitorOf } from "../lib/http.ts";
+import { answer, bearer, visitorOf } from "../lib/http.ts";
 import { mcpRoute } from "../lib/mcp.ts";
 import { bedrockModel, modelFrom, type Send } from "../lib/model.ts";
+import { freeChecks, inLocalTime } from "../lib/words.ts";
 import { setup } from "./helpers.ts";
 
 const BASE = "https://preview-x--did-i-get-it.amplify.app";
@@ -263,4 +264,35 @@ test("cost: too many items is one call and a clear answer, not a retry", async (
   }) as unknown as Send;
   await assert.rejects(bedrockModel(send).listItems("Add form"), { name: "TooMuchError" });
   assert.equal(calls, 1);
+});
+
+test("the daily check on home-server: a made-up key gets a 404 that starts the same way", async () => {
+  const { service } = await setup();
+  const request = new Request(`${BASE}/api/check`, { headers: { authorization: `Bearer p_${"A".repeat(43)}` } });
+  const response = await answer(() => service.read(bearer(request)));
+  assert.equal(response.status, 404);
+  assert.ok((await response.json()).error.startsWith("This check was not found."));
+});
+
+test("a used-up limit tells the page when it starts again, and the page says it in local time", async () => {
+  const { service } = await setup({ checksPerVisitor: 0 });
+  const response = await answer(() => service.startForPerson("Add a form", "v"));
+  const body = await response.json();
+  assert.equal(response.status, 429);
+  assert.match(body.resetsAt, /T00:00:00\.000Z$/);
+  const at = "2026-12-30T00:00:00.000Z";
+  const now = new Date("2026-12-29T18:00:00Z");
+  const words = "New ones start at midnight UTC.";
+  assert.equal(inLocalTime(words, at, now, "America/Denver").replace(/\s/g, " "), "New ones start today at 5:00 PM.");
+  assert.equal(inLocalTime(words, at, now, "Europe/Berlin").replace(/\s/g, " "), "New ones start tomorrow at 1:00 AM.");
+  assert.notEqual(inLocalTime(body.error, body.resetsAt), body.error);
+  assert.deepEqual([freeChecks(10), freeChecks(1)], ["10 free checks a day", "1 free check a day"]);
+});
+
+test("the model saying a text is not English is an error, and saying nothing about it is not", async () => {
+  const items = [{ text: "Add a form", howToCheck: "Look." }];
+  await assert.rejects(stub({ isEnglish: false, items }).model.listItems("Add a form"), { name: "NotEnglishError" });
+  assert.equal((await stub({ isEnglish: true, items }).model.listItems("Add a form")).length, 1);
+  assert.equal((await stub({ items }).model.listItems("Add a form")).length, 1);
+  await assert.rejects(stub({ replyIsEnglish: false, findings: [] }).model.matchReply(["Add a form"], "x"), { name: "NotEnglishError" });
 });

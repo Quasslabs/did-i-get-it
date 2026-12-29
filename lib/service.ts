@@ -2,8 +2,8 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Db, Query, Row } from "./db.ts";
 import { judge, judgeReport, prepare, type Finding, type Label, type ReportStatus } from "./labels.ts";
 import { LIMITS } from "./limits.ts";
-import { TooMuchError, type Model } from "./model.ts";
-import { followUp, updateLine } from "./words.ts";
+import { NotEnglishError, TooMuchError, type Model } from "./model.ts";
+import { ENGLISH_ONLY, ENGLISH_ONLY_REPLY, followUp, freeChecks, RESET_WORDS, updateLine } from "./words.ts";
 
 // CHECKS_PER_DAY and CHECKS_PER_VISITOR count whole checks, a request and one reply. They are
 // kept as readings, two for each check, so 200 checks a day is 400 readings however they are used.
@@ -18,7 +18,7 @@ export function settingsFromEnv(env: Record<string, string | undefined> = proces
   return {
     pasting: env.PASTING === "on",
     checksPerDay: whole(env.CHECKS_PER_DAY, 200),
-    checksPerVisitor: whole(env.CHECKS_PER_VISITOR, 20),
+    checksPerVisitor: whole(env.CHECKS_PER_VISITOR, 10),
   };
 }
 
@@ -51,9 +51,12 @@ export type State = {
 
 export class ServiceError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  // When a used-up limit starts again, so a page can show it in the visitor's own time.
+  readonly resetsAt?: string;
+  constructor(status: number, message: string, resetsAt?: string) {
     super(message);
     this.status = status;
+    this.resetsAt = resetsAt;
   }
 }
 
@@ -82,6 +85,13 @@ const mayDelete = (role: Role, startedBy: "person" | "ai") =>
 
 const NOT_FOUND =
   "This check was not found. The link may be incomplete, or the check was deleted or is older than 30 days.";
+
+// Mostly letters from another alphabet. Told apart here, before anything is spent. Languages
+// that share our alphabet are told apart by the model.
+export function otherAlphabet(value: string): boolean {
+  const letters = value.replace(/https?:\/\/\S+/gi, " ").match(/\p{L}/gu) ?? [];
+  return letters.length > 0 && letters.filter((l) => !/\p{Script=Latin}/u.test(l)).length > letters.length / 2;
+}
 
 const LATER_REPLY = "\n\n[Later reply]\n\n";
 
@@ -146,15 +156,17 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       if (error instanceof ServiceError) return "total";
       throw error;
     });
-    if (full === "visitor") {
-      throw new ServiceError(429, "You have used all your checks for today. Try again tomorrow, or open the sample.");
-    }
-    if (full === "total") {
-      throw new ServiceError(429, "Today's free checks are all used. Try again tomorrow, or open the sample.");
-    }
+    if (!full) return;
+    const next = new Date();
+    next.setUTCHours(24, 0, 0, 0);
+    const used =
+      full === "visitor"
+        ? `This internet connection has used its ${freeChecks(settings().checksPerVisitor, "for today")}.`
+        : "Today's free checks for everyone are used up.";
+    throw new ServiceError(429, `${used} New ones start ${RESET_WORDS}. The sample is always open.`, next.toISOString());
   }
 
-  async function ask<T>(work: Promise<T>, tooMuch: string): Promise<T> {
+  async function ask<T>(work: Promise<T>, tooMuch: string, notEnglish: string): Promise<T> {
     try {
       return await work;
     } catch (error) {
@@ -162,6 +174,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       if (error instanceof TooMuchError) {
         throw new ServiceError(422, tooMuch);
       }
+      if (error instanceof NotEnglishError) throw new ServiceError(422, notEnglish);
       const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
       console.error("model call failed", e?.name, e?.$metadata?.httpStatusCode);
       throw new ServiceError(502, "We could not read that text just now. Please try again in a minute.");
@@ -224,11 +237,13 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       throw new ServiceError(503, "New checks are switched off for now. You can still open the sample.");
     }
     const asked = text(request, "what you asked for", LIMITS.text);
+    if (otherAlphabet(asked)) throw new ServiceError(422, ENGLISH_ONLY);
     await sweep();
     await takeOne(visitor);
     const items = await ask(
       model.listItems(asked),
       "That asks for more things than one check can hold. Split it into two and check each part.",
+      ENGLISH_ONLY,
     );
     if (items.length === 0) {
       throw new ServiceError(422, "We could not find anything being asked for in that text. Paste the message where you asked for the work.");
@@ -273,6 +288,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
     async pasteReply(key: unknown, reply: unknown, visitor: string): Promise<State> {
       if (!settings().pasting) throw new ServiceError(503, "Pasting is switched off for now.");
       const said = text(reply, "the reply you got", LIMITS.text);
+      if (otherAlphabet(said)) throw new ServiceError(422, ENGLISH_ONLY_REPLY);
       const { role, row } = await find(key);
       if (role !== "person") throw new ServiceError(403, "Only the person who started this check can add a reply.");
       const [taken] = await db.query<{ reply_reads: number }>(
@@ -294,6 +310,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       const findings = await ask(
         model.matchReply(items.map((i) => i.text), said),
         "That reply covers more than we can compare at once. Paste it in two parts, one after the other.",
+        ENGLISH_ONLY_REPLY,
       );
       const byItem = new Map<number, Finding[]>();
       for (const f of findings) {

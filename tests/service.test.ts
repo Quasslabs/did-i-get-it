@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TooMuchError } from "../lib/model.ts";
-import { createService, settingsFromEnv } from "../lib/service.ts";
+import { NotEnglishError, TooMuchError } from "../lib/model.ts";
+import { createService, otherAlphabet, settingsFromEnv } from "../lib/service.ts";
 import { setup } from "./helpers.ts";
 
 const status = (code: number) => (error: unknown) => (error as { status?: number }).status === code;
@@ -271,7 +271,7 @@ test("empty and oversized text is refused before anything is spent", async () =>
 });
 
 test("settings: pasting is off unless it is exactly on, and an unreadable limit means none", () => {
-  assert.deepEqual(settingsFromEnv({}), { pasting: false, checksPerDay: 200, checksPerVisitor: 20 });
+  assert.deepEqual(settingsFromEnv({}), { pasting: false, checksPerDay: 200, checksPerVisitor: 10 });
   assert.equal(settingsFromEnv({ PASTING: "true" }).pasting, false);
   assert.equal(settingsFromEnv({ PASTING: "on", CHECKS_PER_DAY: "0" }).checksPerDay, 0);
   assert.equal(settingsFromEnv({ CHECKS_PER_DAY: "50/day" }).checksPerDay, 0);
@@ -325,4 +325,60 @@ test("a request that is too big to list says so, and does not ask people to try 
   const other = createService(db, list, () => ({ pasting: true, checksPerDay: 9, checksPerVisitor: 9 }));
   const { key } = await other.startForPerson("x", "v");
   await assert.rejects(other.pasteReply(key, "x", "v"), /Paste it in two parts/);
+});
+
+test("the limit is 10 whole checks a day for one visitor: 10 requests and 10 replies, and no more", async () => {
+  const { service, settings, calls } = await setup(settingsFromEnv({ PASTING: "on" }));
+  assert.equal(settings.checksPerVisitor, 10);
+  for (let i = 0; i < 10; i++) {
+    const { key } = await service.startForPerson("Add a form", "1.1.1.1");
+    await service.pasteReply(key, "The form is done.", "1.1.1.1");
+  }
+  await assert.rejects(service.startForPerson("Add a form", "1.1.1.1"), status(429));
+  await assert.rejects(service.startForAgent("Add a form", "1.1.1.1"), status(429));
+  assert.deepEqual(calls, { list: 10, match: 10 });
+  await service.startForPerson("Add a form", "2.2.2.2");
+});
+
+test("the limit message gives the number and the time it starts again", async () => {
+  const { service } = await setup({ checksPerVisitor: 0 });
+  await assert.rejects(service.startForPerson("Add a form", "v"), (e: { message: string; resetsAt?: string }) => {
+    assert.match(e.message, /has used its 0 free checks for today\. New ones start at midnight UTC\./);
+    const reset = new Date(e.resetsAt!);
+    assert.equal(e.resetsAt!.slice(10), "T00:00:00.000Z");
+    const wait = reset.getTime() - Date.now();
+    assert.ok(wait > 0 && wait <= 86_400_000);
+    return true;
+  });
+  const { service: full } = await setup({ checksPerDay: 0 });
+  await assert.rejects(full.startForPerson("Add a form", "v"), /for everyone are used up/);
+});
+
+test("another alphabet is refused before anything is spent, for a request and for a reply", async () => {
+  const { service, calls, db } = await setup();
+  const chinese = "\u8bf7\u628a\u65b0\u7684\u6807\u5fd7\u653e\u5728\u9875\u7709 https://example.com/a-long-english-looking-address";
+  await assert.rejects(service.startForPerson(chinese, "v"), /English text only/);
+  await assert.rejects(service.startForAgent(chinese, "v"), /English text only/);
+  assert.equal(calls.list, 0);
+  assert.equal((await db.query("select * from public.usage")).length, 0);
+  const { key } = await service.startForPerson("Add a form", "v");
+  await assert.rejects(service.pasteReply(key, chinese, "v"), /could not compare that reply/);
+  assert.equal(calls.match, 0);
+  assert.equal((await service.pasteReply(key, "The form is done.", "v")).items.length, 3);
+  for (const fine of ["Ask Zo\u00eb and Bj\u00f6rn for the r\u00e9sum\u00e9", "Add the \u5bff\u53f8 menu to the page", "12345", "\ud83d\udc4d"]) {
+    assert.equal(otherAlphabet(fine), false, fine);
+  }
+});
+
+test("a language the model reports as not English gets a clear message, never part of a list", async () => {
+  const { db } = await setup();
+  const no = async () => { throw new NotEnglishError("x"); };
+  const on = () => ({ pasting: true, checksPerDay: 9, checksPerVisitor: 9 });
+  await assert.rejects(createService(db, { listItems: no, matchReply: no }, on).startForPerson("Hola", "v"), /English text only/);
+  assert.equal((await db.query("select * from public.checks")).length, 0);
+  const list = async () => [{ text: "Add a form", howToCheck: "Look." }];
+  const service = createService(db, { listItems: list, matchReply: no }, on);
+  const { key } = await service.startForPerson("Add a form", "v");
+  await assert.rejects(service.pasteReply(key, "Hola", "v"), /could not compare that reply/);
+  assert.equal((await service.read(key)).reply, null);
 });

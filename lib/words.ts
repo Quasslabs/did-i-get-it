@@ -74,3 +74,18 @@ Your AI key: ${key}
 
 If you cannot use MCP, use the web API described at ${origin}/connect`;
 }
+
+export const freeChecks = (n: number, when = "a day") => `${n} free ${n === 1 ? "check" : "checks"} ${when}`;
+
+// The server says "midnight UTC". A page can say it in the visitor's own time.
+export const RESET_WORDS = "at midnight UTC";
+
+export function inLocalTime(message: string, resetsAt: string, now = new Date(), timeZone?: string): string {
+  const reset = new Date(resetsAt);
+  const day = (d: Date) => d.toLocaleDateString("en-US", { timeZone });
+  const time = reset.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone });
+  return message.replace(RESET_WORDS, `${day(reset) === day(now) ? "today" : "tomorrow"} at ${time}`);
+}
+
+export const ENGLISH_ONLY = "This works with English text only for now, so we did not make a list.";
+export const ENGLISH_ONLY_REPLY = "This works with English text only for now, so we could not compare that reply.";
