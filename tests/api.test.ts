@@ -109,18 +109,20 @@ test("review M4: links use the site's own setting, whatever address the caller c
   assert.equal(siteOrigin({ NODE_ENV: "production", SITE_ORIGIN: "http://localhost:3000" }), "");
 });
 
-test("review M8: a visitor is one IPv4 address or one IPv6 block, taken from the last hop", () => {
-  const from = (value?: string) => visitorOf(new Headers(value === undefined ? {} : { "x-forwarded-for": value }));
-  assert.equal(from("6.6.6.6, 9.9.9.9"), "9.9.9.9");
-  assert.equal(from("2001:db8:1:2:aaaa::1"), from("2001:0db8:0001:0002:bbbb:1:2:3"));
-  assert.notEqual(from("2001:db8:1:2::1"), from("2001:db8:1:3::1"));
-  assert.equal(from("2001:db8::1"), "2001:db8:0:0::/64");
-  assert.equal(from("::ffff:9.9.9.9"), "9.9.9.9");
+test("review M8: a visitor is one IPv4 address or one IPv6 block, from the header AWS writes", () => {
+  const from = (value: string, more: Record<string, string> = {}) =>
+    visitorOf(new Headers({ "cloudfront-viewer-address": value, ...more }));
+  assert.equal(from("9.9.9.9:46532"), "9.9.9.9");
+  assert.equal(from("9.9.9.9:1", { "x-forwarded-for": "6.6.6.6" }), "9.9.9.9");
+  assert.equal(from("2001:db8:1:2:aaaa:bbbb:cccc:dddd:46532"), "2001:db8:1:2::/64");
+  assert.equal(from("[2001:db8:1:2::1]:443"), "2001:db8:1:2::/64");
+  assert.equal(from("2001:db8:1:2::1:46532"), "2001:db8:1:2::/64");
+  assert.equal(from("2001:0db8:0001:0002::1:443"), "2001:db8:1:2::/64");
+  assert.equal(from("2001:db8::1:443"), "2001:db8:0:0::/64");
+  assert.notEqual(from("2001:db8:1:3::1:443"), from("2001:db8:1:2::1:443"));
   assert.equal(from("::ffff:0909:0909"), "9.9.9.9");
-  assert.equal(from("9.9.9.9:5555"), "9.9.9.9");
-  assert.equal(from("[2001:db8:1:2::1]:443"), from("2001:db8:1:2::9"));
   assert.equal(from("nonsense"), "unknown");
-  assert.equal(from(), "unknown");
+  assert.equal(visitorOf(new Headers({ "x-forwarded-for": "6.6.6.6" })), "unknown");
 });
 
 test("an unexpected error says nothing about what was pasted", async () => {

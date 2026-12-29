@@ -31,13 +31,15 @@ export async function readBody(request: Request): Promise<Record<string, unknown
 export const bearer = (request: Request) =>
   /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
 
-// The last address is the one added closest to us. Earlier ones can be made up by the caller.
+// CloudFront writes this header itself and replaces one a caller sends (checked on the live
+// site on 2026-12-29). X-Forwarded-For is not used: there, callers can add entries, and the last
+// one is AWS's own. Without the header everyone shares one allowance, which is the safe side.
 // One home gets a whole block of IPv6 addresses, so the first four groups stand for all of them.
 export function visitorOf(headers: Headers): string {
-  const last = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() ?? "";
-  // Some proxies add a port: 1.2.3.4:5678 or [2001:db8::1]:5678.
-  const bare = /^\[([^\]]+)\](?::\d+)?$/.exec(last)?.[1] ?? /^(\d+\.\d+\.\d+\.\d+):\d+$/.exec(last)?.[1] ?? last;
-  const address = bare.split("%")[0];
+  const value = headers.get("cloudfront-viewer-address")?.trim() ?? "";
+  // It ends in a port: 1.2.3.4:5678, [2001:db8::1]:5678 or 2001:db8::1:5678.
+  const bracketed = /^\[([^\]]+)\]/.exec(value)?.[1];
+  const address = bracketed ?? (isIPv4(value) || isIPv6(value) ? value : value.replace(/:\d{1,5}$/, ""));
   if (isIPv4(address)) return address;
   if (!isIPv6(address)) return "unknown";
   // The URL parser writes every form of an IPv6 address the same way.

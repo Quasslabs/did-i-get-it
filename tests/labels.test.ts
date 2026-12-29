@@ -239,6 +239,8 @@ test("fourth review M2: a link written before its description is not lent to the
     `The logo links to the home page as well as the contact form at ${U}`,
     `Logo links to the home page (contact form: ${U})`,
     `logo links to home page / contact form ${U}`,
+    `Home page logo link and forms:\n- ${U} - contact form`,
+    `logo links to the home page. live demo of the contact form: ${U}`,
   ]) {
     assert.notEqual(see(logo, reply, reply, reply).label, "Shown", reply);
   }
