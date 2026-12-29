@@ -1,0 +1,37 @@
+# Did I get what I asked for?
+
+Paste what you asked for and what they told you. You get your list back with a mark beside each thing: shown, only claimed, not finished or not mentioned. An AI can also report its own work, over MCP or a web API.
+
+Next.js on AWS Amplify, with Amplify's Postgres and one model on Amazon Bedrock.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm test` | All tests. They use an in-memory Postgres and no model |
+| `npm run typecheck` | Types |
+| `node eval/run.ts model <model id> <$ per 1M in> <$ per 1M out>` | Measures the 20 made-up pairs with a real model |
+| `aws amplifygen3 deploy -e preview` | Deploys to the test address |
+
+Settings for each environment are listed at the top of `amplify.jsonc`.
+
+## The model
+
+Claude Haiku 4.5. It is one setting. To go back to Nova Lite:
+
+```bash
+aws amplifygen3 var set AI_MODEL_ID us.amazon.nova-lite-v1:0 -e preview
+```
+
+Then two things make it take effect:
+
+1. The environment's role allows only one model. In its policy `did-i-get-it-only`, change the `OneModel` resources to the profile you want and the models behind it. This lists them: `aws bedrock get-inference-profile --inference-profile-identifier us.amazon.nova-lite-v1:0`
+2. Deploy again.
+
+For Haiku 4.5 the setting is `global.anthropic.claude-haiku-4-5-20251001-v1:0`. "Global" means AWS may run it in any of its regions.
+
+## What a check costs
+
+A check is two model calls: one for the request and one for the reply. On the 20 made-up pairs that is about $0.005 with Haiku 4.5 and $0.0002 with Nova Lite.
+
+The largest check allowed costs more. These limits hold it down: 12,000 characters and 24,000 bytes for each text, 3,000 tokens for each answer, and a second try only for short texts. `CHECKS_PER_DAY` and `CHECKS_PER_VISITOR` limit how many can run.

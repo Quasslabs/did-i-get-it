@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { TooMuchError } from "../lib/model.ts";
 import { createService, settingsFromEnv } from "../lib/service.ts";
 import { setup } from "./helpers.ts";
 
@@ -297,4 +298,22 @@ test("second review M7: a shared copy never says 'you' about somebody else's tic
     assert.match(shared, /1 was ticked by hand/);
     assert.doesNotMatch(shared, /you checked/i);
   }
+});
+
+test("cost: text that is small in characters but large in tokens is refused or cleaned first", async () => {
+  const { service, calls, db } = await setup();
+  await assert.rejects(service.startForPerson("\ua000".repeat(12_000), "v"), status(413));
+  await assert.rejects(service.startForPerson("\u0001".repeat(12_000), "v"), status(400));
+  await assert.rejects(service.startForPerson("\ud800".repeat(12_000), "v"), status(413));
+  assert.equal(calls.list, 0);
+  await service.startForPerson("Add\u0001 a form\r\n\tand a map", "v");
+  assert.equal((await db.query("select request from public.checks"))[0].request, "Add a form\n\tand a map");
+});
+
+test("a request that is too big to list says so, and does not ask people to try again", async () => {
+  const { db } = await setup();
+  const full = { listItems: async () => { throw new TooMuchError("x"); }, matchReply: async () => [] };
+  const service = createService(db, full, () => ({ pasting: true, checksPerDay: 9, checksPerVisitor: 9 }));
+  await assert.rejects(service.startForPerson("x", "v"), (e: { status?: number; message?: string }) =>
+    e.status === 422 && /Split it into two/.test(e.message ?? ""));
 });

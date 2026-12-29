@@ -23,4 +23,4 @@ What the skill decided:
 | 08:11 | `aws amplifygen3 deploy -e preview` from commit `c39b75a` | Deployment `wst459k18u`, built in 13 s, live after 25 s at https://preview-smft--did-i-get-it.amplify.app |
 | 08:12 | MCP at `/api/mcp` | Claude Code connected; MCP Inspector called `ping` and `run_sample_check` and got real answers |
 
-Claude Haiku 5.5 was the first choice. This AWS account has a quota of 0 for it, so Nova Lite is in use.
+Claude Haiku 5.5 was the first choice. This AWS account has a quota of 0 for it, so the first version used Nova Lite. It was changed to Claude Haiku 4.5 later the same day.

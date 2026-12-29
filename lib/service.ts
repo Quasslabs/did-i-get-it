@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Db, Query, Row } from "./db.ts";
 import { judge, judgeReport, prepare, type Finding, type Label, type ReportStatus } from "./labels.ts";
 import { LIMITS } from "./limits.ts";
-import type { Model } from "./model.ts";
+import { TooMuchError, type Model } from "./model.ts";
 import { followUp, updateLine } from "./words.ts";
 
 // CHECKS_PER_DAY and CHECKS_PER_VISITOR count whole checks, a request and one reply. They are
@@ -90,8 +90,14 @@ function text(value: unknown, what: string, max: number): string {
   if (value.length > max) {
     throw new ServiceError(413, `That is too long. The limit is ${max.toLocaleString("en-US")} characters.`);
   }
-  // Postgres cannot store this character.
-  return value.replaceAll("\u0000", "");
+  // Invisible control characters and broken halves of characters mean nothing to a reader and
+  // cost up to six times more than letters. Tabs and line breaks stay.
+  const plain = value.toWellFormed().replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
+  if (plain.trim() === "") throw new ServiceError(400, `Add ${what} first.`);
+  if (Buffer.byteLength(plain) > LIMITS.textBytes) {
+    throw new ServiceError(413, "That is too long for one check. Split it into two and check each part.");
+  }
+  return plain;
 }
 
 export function createService(db: Db, model: Model, settings: () => Settings = settingsFromEnv) {
@@ -144,6 +150,9 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       return await work;
     } catch (error) {
       // Name and status only. An error's message can quote the text that was pasted.
+      if (error instanceof TooMuchError) {
+        throw new ServiceError(422, "That asks for more things than one check can hold. Split it into two and check each part.");
+      }
       const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
       console.error("model call failed", e?.name, e?.$metadata?.httpStatusCode);
       throw new ServiceError(502, "We could not read that text just now. Please try again in a minute.");
