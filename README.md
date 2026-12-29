@@ -33,6 +33,10 @@ The server log says which model answered, in lines that start with `model used`.
 
 For Haiku 4.5 the setting is `us.anthropic.claude-haiku-4-5-20251001-v1:0`. Keep the `us.` at the front: it holds people's text in the United States. The `global.` one costs 10% less, but AWS may run it anywhere, and one test call ran in Melbourne.
 
+## Language
+
+English only. The rules in `lib/labels.ts` look for English words such as "not" and "later", and Haiku writes its list in English whatever it reads. Other languages get a message that says so. Before that was added, most items of a Spanish request went missing without a word.
+
 ## What a check costs
 
 A check is two model calls: one for the request and one for the reply. On the 20 made-up pairs that is about $0.005 with Haiku 4.5 and $0.0002 with Nova Lite.

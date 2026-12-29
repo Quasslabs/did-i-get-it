@@ -3,7 +3,7 @@
   //   PASTING             "on" to accept text. Anything else keeps it off.
   //   SITE_ORIGIN         the environment's own address, such as https://example.amplify.app
   //   CHECKS_PER_DAY      whole checks a day for everyone, 200 if not set
-  //   CHECKS_PER_VISITOR  whole checks a day for one visitor, 20 if not set
+  //   CHECKS_PER_VISITOR  whole checks a day for one visitor, 10 if not set. The pages show it
   //   AI_MODEL_ID         the model. Its role must allow the same one, see README.md
   "name": "did-i-get-it",
   "env": {
