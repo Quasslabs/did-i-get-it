@@ -1,55 +1,66 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { takeOne } from "../lib/cap.ts";
-import { judge, type Finding } from "../lib/labels.ts";
+import { judge } from "../lib/labels.ts";
 
-const labelFor = (f: Finding | undefined, text: string) => judge(f, text).label;
-const reply = "The form is live at https://example.com/contact. The logo links home. 12 tests passed.";
+const reply =
+  "The form is live at https://example.com/contact. The logo links home. 12 tests passed. I\u2019ve updated the footer.";
+const see = (evidenceQuote: string | null, claimQuote: string | null = null, text = reply) =>
+  judge({ id: 1, claimQuote, evidenceQuote }, text);
 
-test("a link copied from the reply is Shown", () => {
-  assert.equal(
-    labelFor({ id: 1, claimQuote: null, evidenceQuote: "live at https://example.com/contact" }, reply),
-    "Shown",
-  );
-});
-
-test("a test result with a count is Shown", () => {
-  assert.equal(labelFor({ id: 1, claimQuote: null, evidenceQuote: "12 tests passed" }, reply), "Shown");
+test("a link, a picture and a passing test count are Shown", () => {
+  assert.equal(see("live at https://example.com/contact").label, "Shown");
+  assert.equal(see("12 tests passed").label, "Shown");
+  assert.equal(see("see before-after.png", null, "It is done, see before-after.png").label, "Shown");
+  assert.equal(see("12/12 tests pass", null, "Now 12/12 tests pass.").label, "Shown");
 });
 
 test("a claim with nothing to look at is Only claimed", () => {
-  assert.equal(
-    labelFor({ id: 1, claimQuote: "The logo links home.", evidenceQuote: null }, reply),
-    "Only claimed",
-  );
+  assert.deepEqual(see(null, "logo links home"), { label: "Only claimed", quote: "The logo links home." });
+  assert.equal(see("The logo links home.").label, "Only claimed");
 });
 
-test("evidence the model invented is never Shown", () => {
-  const evidenceQuote = "https://example.com/fake";
-  assert.equal(labelFor({ id: 1, claimQuote: "The logo links home.", evidenceQuote }, reply), "Only claimed");
-  assert.equal(labelFor({ id: 1, claimQuote: null, evidenceQuote }, reply), "Not mentioned");
+test("evidence the model invented is never Shown or displayed", () => {
+  assert.deepEqual(see("https://example.com/fake"), { label: "Not mentioned", quote: null });
+  assert.deepEqual(see("https://example.com/fake", "The logo links home."), {
+    label: "Only claimed",
+    quote: "The logo links home.",
+  });
+  assert.equal(see("The logo links home.", "Make the logo link home").quote, "The logo links home.");
 });
 
-test("plain words offered as evidence are only a claim", () => {
-  assert.equal(
-    labelFor({ id: 1, claimQuote: null, evidenceQuote: "The logo links home." }, reply),
-    "Only claimed",
-  );
+test("failing, empty, planned and unusable evidence is never Shown", () => {
+  for (const text of [
+    "12 tests failed.",
+    "0 tests passed.",
+    "3/12 tests pass.",
+    "12 tests passed, 2 failed.",
+    "I will move it from prices.pdf later.",
+    "The page at https://example.com/book is not ready.",
+    "You can see it at https://x",
+    "You can see it at https://)",
+  ]) {
+    assert.notEqual(see(text, null, text).label, "Shown", text);
+  }
 });
 
-test("no finding, or empty quotes, is Not mentioned", () => {
-  assert.equal(labelFor(undefined, reply), "Not mentioned");
-  assert.equal(labelFor({ id: 1, claimQuote: "", evidenceQuote: " " }, reply), "Not mentioned");
+test("the passage is copied from the reply, with the whole link", () => {
+  const text = "Look: https://example.com/Abc-book is up. Bye.";
+  assert.equal(see("HTTPS://EXAMPLE.COM/ABC", null, text).quote, "Look: https://example.com/Abc-book is up.");
+  assert.equal(see("https://example.com/Ab", null, text).label, "Not mentioned");
 });
 
-test("a quote that is not in the reply is never displayed", () => {
-  const found = { id: 1, claimQuote: "Make the logo link home", evidenceQuote: "The logo links home." };
-  assert.deepEqual(judge(found, reply), { label: "Only claimed", quote: "The logo links home." });
+test("a negated claim is displayed with its negation", () => {
+  const text = "Hello. I do not think the contact form is done yet. Bye.";
+  assert.equal(see(null, "contact form is done", text).quote, "I do not think the contact form is done yet.");
 });
 
-test("the daily cap stops at 40 and resets the next day", () => {
-  const day1 = new Date("2027-01-01T10:00:00Z");
-  for (let i = 0; i < 40; i++) assert.equal(takeOne(day1), true);
-  assert.equal(takeOne(day1), false);
-  assert.equal(takeOne(new Date("2027-01-02T00:00:00Z")), true);
+test("scraps, blanks and missing findings are Not mentioned", () => {
+  assert.equal(judge(undefined, reply).label, "Not mentioned");
+  assert.equal(judge({ id: 1 }, reply).label, "Not mentioned");
+  assert.equal(see(" ", "").label, "Not mentioned");
+  assert.equal(see(null, "a").label, "Not mentioned");
+});
+
+test("curly and straight apostrophes match", () => {
+  assert.equal(see(null, "I've updated the footer").label, "Only claimed");
 });

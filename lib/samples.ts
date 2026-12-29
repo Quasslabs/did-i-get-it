@@ -44,3 +44,4 @@ Speak soon,
 Sam`,
   },
 } as const;
+export type SampleName = keyof typeof samples;

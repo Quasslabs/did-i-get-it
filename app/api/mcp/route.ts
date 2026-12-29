@@ -1,8 +1,10 @@
 import { createMcpHandler } from "mcp-handler";
 import { z } from "zod";
-import { takeOne } from "../../../lib/cap.ts";
 import { runCheck } from "../../../lib/check.ts";
+import { sampleRunner } from "../../../lib/sample-runs.ts";
 import { samples } from "../../../lib/samples.ts";
+
+const runSample = sampleRunner((name) => runCheck(samples[name].request, samples[name].reply));
 
 const text = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
@@ -30,11 +32,10 @@ const handler = createMcpHandler(
         inputSchema: z.object({ sample: z.enum(["short", "long"]) }),
       },
       async ({ sample }) => {
-        if (!takeOne()) {
-          return { ...text({ error: "The daily limit for sample checks is used up." }), isError: true };
-        }
         try {
-          return text(await runCheck(samples[sample].request, samples[sample].reply));
+          const result = await runSample(sample);
+          if (result) return text(result);
+          return { ...text({ error: "The daily limit for sample checks is used up." }), isError: true };
         } catch (error) {
           console.error("sample check failed", error);
           return { ...text({ error: "The check could not be completed." }), isError: true };
