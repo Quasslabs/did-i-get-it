@@ -44,16 +44,16 @@ export function hasEverydayEnglish(text: string): boolean {
   return new Set(found.map((w) => w.toLowerCase())).size >= 2 && found.length / words.length >= 0.1;
 }
 
+// The question about language comes last. Asked first, it changed how the items were worded.
 const itemsAsked = z.object({
-  isEnglish: z.boolean().describe(IS_ENGLISH),
   items: z.array(z.object({ text: z.string(), howToCheck: z.string() })),
+  isEnglish: z.boolean().describe(IS_ENGLISH),
 });
 const itemsAccepted = z.object({
   isEnglish: z.boolean().nullish().catch(null),
   items: z.array(z.object({ text: z.string().trim().min(1), howToCheck: z.string().nullish() })),
 });
 const findingsAsked = z.object({
-  replyIsEnglish: z.boolean().describe(IS_ENGLISH),
   findings: z.array(
     z.object({
       id: z.number().int(),
@@ -62,6 +62,7 @@ const findingsAsked = z.object({
       evidenceQuote: z.string().nullable(),
     }),
   ),
+  replyIsEnglish: z.boolean().describe(IS_ENGLISH),
 });
 // Looser than what we ask for: small models drop nulls and put numbers in quotes.
 const findingsAccepted = z.object({ replyIsEnglish: z.boolean().nullish().catch(null), findings: z.array(z.unknown()) });
