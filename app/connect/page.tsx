@@ -80,7 +80,7 @@ export default function Page() {
         <p>
           A full link, a file name such as <code>menu.png</code>, or a test result such as &ldquo;12 tests passed&rdquo;.
           Without one, &ldquo;done&rdquo; is shown as &ldquo;Only claimed&rdquo;. A request can be up to{" "}
-          {LIMITS.text.toLocaleString("en-US")} characters.
+          {LIMITS.text.toLocaleString("en-US")} characters, or fewer in some alphabets.
         </p>
       </section>
     </main>

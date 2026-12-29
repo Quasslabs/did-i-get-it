@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { TooMuchError } from "../lib/model.ts";
 import { createService, settingsFromEnv } from "../lib/service.ts";
 import { setup } from "./helpers.ts";
 
@@ -297,4 +298,31 @@ test("second review M7: a shared copy never says 'you' about somebody else's tic
     assert.match(shared, /1 was ticked by hand/);
     assert.doesNotMatch(shared, /you checked/i);
   }
+});
+
+test("cost: text that is small in characters but large in tokens is refused or cleaned first", async () => {
+  const { service, calls, db } = await setup();
+  await assert.rejects(service.startForPerson("\ua000".repeat(12_000), "v"), status(413));
+  await assert.rejects(service.startForPerson("\u0001".repeat(12_000), "v"), status(400));
+  await assert.rejects(service.startForPerson("\ud800".repeat(12_000), "v"), status(413));
+  await assert.rejects(service.startForPerson("\ufdfa".repeat(8000), "v"), status(413));
+  await assert.rejects(service.startForPerson("'\"\ua000".repeat(4000), "v"), status(413));
+  assert.equal(calls.list, 0);
+  await service.startForPerson("Add\u0001 a form\r\n\tand a map\vand a logo\rand a caf\u00e9 menu", "v");
+  assert.equal(
+    (await db.query("select request from public.checks"))[0].request,
+    "Add a form\n\tand a map\nand a logo\nand a caf\u00e9 menu",
+  );
+});
+
+test("a request that is too big to list says so, and does not ask people to try again", async () => {
+  const { db } = await setup();
+  const full = { listItems: async () => { throw new TooMuchError("x"); }, matchReply: async () => [] };
+  const service = createService(db, full, () => ({ pasting: true, checksPerDay: 9, checksPerVisitor: 9 }));
+  await assert.rejects(service.startForPerson("x", "v"), (e: { status?: number; message?: string }) =>
+    e.status === 422 && /asks for more things/.test(e.message ?? ""));
+  const list = { listItems: async () => [{ text: "Add a form", howToCheck: "Look." }], matchReply: full.listItems };
+  const other = createService(db, list, () => ({ pasting: true, checksPerDay: 9, checksPerVisitor: 9 }));
+  const { key } = await other.startForPerson("x", "v");
+  await assert.rejects(other.pasteReply(key, "x", "v"), /Paste it in two parts/);
 });

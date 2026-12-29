@@ -2,8 +2,21 @@ import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-r
 import { z } from "zod";
 import { usesWordsFrom, type Finding } from "./labels.ts";
 
-// The model is this one setting. On Amplify it comes from the Bedrock connection.
-export const MODEL_ID = process.env.BEDROCK_MODEL_ID ?? process.env.AI_MODEL_ID ?? "us.amazon.nova-lite-v1:0";
+// The model is this one setting, AI_MODEL_ID. The environment's role must allow the same model:
+// see the README. The "us." keeps the text people paste in the United States.
+export const modelFrom = (env: Record<string, string | undefined>): string =>
+  env.AI_MODEL_ID || env.BEDROCK_MODEL_ID || "us.anthropic.claude-haiku-4-5-20251001-v1:0";
+export const MODEL_ID = modelFrom(process.env);
+
+export const MAX_ITEMS = 60;
+const MAX_OUTPUT_TOKENS = 3000;
+// A broken answer is asked for again only when the text is short, so a large one is paid for once.
+const RETRY_BELOW_BYTES = 6_000;
+
+// The text asks for more than one answer can hold. Trying again would only cost more.
+export class TooMuchError extends Error {
+  override name = "TooMuchError";
+}
 
 export type Send = BedrockRuntimeClient["send"];
 export type Usage = { inputTokens: number; outputTokens: number };
@@ -20,7 +33,7 @@ const itemsAsked = z.object({
   items: z.array(z.object({ text: z.string(), howToCheck: z.string() })),
 });
 const itemsAccepted = z.object({
-  items: z.array(z.object({ text: z.string().trim().min(1), howToCheck: z.string().nullish() })).max(60),
+  items: z.array(z.object({ text: z.string().trim().min(1), howToCheck: z.string().nullish() })),
 });
 const findingsAsked = z.object({
   findings: z.array(
@@ -86,13 +99,15 @@ export function bedrockModel(send?: Send, modelId = MODEL_ID, usage?: Usage): Mo
     system: string,
     data: unknown,
   ): Promise<z.infer<T>> {
+    const text = JSON.stringify(data);
     try {
       return await once(0);
     } catch (error) {
       // Small models now and then answer in a broken shape. One more try, a little less rigid,
       // is worth it. Anything else, such as a timeout or no access, is not tried again.
       const e = error as { name?: string };
-      if (e.name !== "ModelErrorException" && e.name !== "ZodError") throw error;
+      const short = Buffer.byteLength(text) < RETRY_BELOW_BYTES;
+      if (!short || (e.name !== "ModelErrorException" && e.name !== "ZodError")) throw error;
       return once(0.3);
     }
 
@@ -102,8 +117,8 @@ export function bedrockModel(send?: Send, modelId = MODEL_ID, usage?: Usage): Mo
         new ConverseCommand({
           modelId,
           system: [{ text: `${system}\n${DATA_RULE}\nAnswer only by calling the ${tool} tool.` }],
-          messages: [{ role: "user", content: [{ text: JSON.stringify(data) }] }],
-          inferenceConfig: { maxTokens: 3000, temperature },
+          messages: [{ role: "user", content: [{ text }] }],
+          inferenceConfig: { maxTokens: MAX_OUTPUT_TOKENS, temperature },
           toolConfig: {
             tools: [{ toolSpec: { name: tool, inputSchema: { json: schema as never } } }],
             toolChoice: { tool: { name: tool } },
@@ -111,12 +126,14 @@ export function bedrockModel(send?: Send, modelId = MODEL_ID, usage?: Usage): Mo
         }),
         { abortSignal: AbortSignal.timeout(25_000) },
       );
+      // Numbers only, never the text, so that cost can be read from the server's own log.
+      if (!send) console.info("model used", modelId, tool, out.usage?.inputTokens, out.usage?.outputTokens);
       if (usage) {
         usage.inputTokens += out.usage?.inputTokens ?? 0;
         usage.outputTokens += out.usage?.outputTokens ?? 0;
       }
       // A list that was cut off would silently lose items, so it is an error, not an answer.
-      if (out.stopReason === "max_tokens") throw new Error("The model ran out of room.");
+      if (out.stopReason === "max_tokens") throw new TooMuchError("The model ran out of room.");
       const used = out.output?.message?.content?.find((c) => c.toolUse)?.toolUse;
       if (!used) throw new Error(`The model did not return a list (${out.stopReason}).`);
       return accepted.parse(used.input);
@@ -126,6 +143,7 @@ export function bedrockModel(send?: Send, modelId = MODEL_ID, usage?: Usage): Mo
   return {
     async listItems(request) {
       const { items } = await ask(itemsAsked, itemsAccepted, "list_items", LIST_PROMPT, { request });
+      if (items.length > MAX_ITEMS) throw new TooMuchError(`The model listed ${items.length} items.`);
       const seen = new Set<string>();
       const theirs = items.filter((item) => {
         const same = item.text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();

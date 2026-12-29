@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { aiRoute, siteOrigin } from "../lib/ai.ts";
 import { answer, visitorOf } from "../lib/http.ts";
 import { mcpRoute } from "../lib/mcp.ts";
-import { bedrockModel, type Send } from "../lib/model.ts";
+import { bedrockModel, modelFrom, type Send } from "../lib/model.ts";
 import { setup } from "./helpers.ts";
 
 const BASE = "https://preview-x--did-i-get-it.amplify.app";
@@ -230,4 +230,37 @@ test("items the person never asked for, and repeats, are left off the list", asy
     ],
   }).model.listItems("Put our new logo in the header and tell me if that is extra.");
   assert.deepEqual(items.map((i) => i.text), ["Put the new logo in the header", "Inform them if it costs extra"]);
+});
+
+test("the model is one setting, and Haiku 4.5 without it", () => {
+  const haiku = "us.anthropic.claude-haiku-4-5-20251001-v1:0";
+  assert.equal(modelFrom({}), haiku);
+  assert.equal(modelFrom({ AI_MODEL_ID: "" }), haiku);
+  assert.equal(modelFrom({ BEDROCK_MODEL_ID: "from-connection" }), "from-connection");
+  assert.equal(modelFrom({ BEDROCK_MODEL_ID: "from-connection", AI_MODEL_ID: "us.amazon.nova-lite-v1:0" }), "us.amazon.nova-lite-v1:0");
+});
+
+test("cost: a large text is never asked for twice, and an answer has a fixed size limit", async () => {
+  const run = async (request: string) => {
+    const limits: unknown[] = [];
+    const send = (async (command: { input: { inferenceConfig: { maxTokens: number } } }) => {
+      limits.push(command.input.inferenceConfig.maxTokens);
+      throw Object.assign(new Error("x"), { name: "ModelErrorException" });
+    }) as unknown as Send;
+    await assert.rejects(bedrockModel(send).listItems(request));
+    return limits;
+  };
+  assert.deepEqual(await run("short"), [3000, 3000]);
+  assert.deepEqual(await run("x".repeat(6000)), [3000]);
+});
+
+test("cost: too many items is one call and a clear answer, not a retry", async () => {
+  let calls = 0;
+  const many = { items: Array.from({ length: 61 }, (_, i) => ({ text: `Add form ${i}`, howToCheck: "Look." })) };
+  const send = (async () => {
+    calls += 1;
+    return { output: { message: { content: [{ toolUse: { input: many } }] } } };
+  }) as unknown as Send;
+  await assert.rejects(bedrockModel(send).listItems("Add form"), { name: "TooMuchError" });
+  assert.equal(calls, 1);
 });
