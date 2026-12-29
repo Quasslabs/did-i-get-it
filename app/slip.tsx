@@ -28,7 +28,7 @@ export function CopyButton({ text, children }: { text: string; children: string 
   );
 }
 
-const LINK = /https?:\/\/[^\s<>"')\]]+/gi;
+const LINK = /https?:\/\/[^\s<>"')\]|\u2013\u2014\u2022\u2026\u2192\u3002]+/gi;
 
 // The whole address stays visible, so nobody has to guess where a link goes.
 function WithLinks({ text }: { text: string }) {

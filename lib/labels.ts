@@ -23,7 +23,7 @@ const MAX_LINKS = 20;
 const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
 const FILE = /\b[\w-]{1,80}\.(?:png|jpe?g|gif|webp|pdf|mp4|mov|docx?|xlsx?|csv)\b/gi;
-const LINK = /https?:\/\/[^\s<>"')\]]+/gi;
+const LINK = /https?:\/\/[^\s<>"')\]|\u2013\u2014\u2022\u2026\u2192\u3002]+/gi;
 const TESTS =
   /(?:\b(\d+)\s*(?:\/|(?:out\s+)?of(?:\s+the)?)\s*)?\b(\d+)\s+(?:(?:[a-z-]+\s+){0,2}(?:tests?|checks?)\s+)?(?:are\s+|have\s+)?pass(?:ed|ing)?\b/gi;
 
