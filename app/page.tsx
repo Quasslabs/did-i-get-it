@@ -16,14 +16,15 @@ export default function Home() {
           </p>
         </div>
         <StartForm open={settingsFromEnv().pasting} max={LIMITS.text} />
+        <section className="marks">
+          <h2>What the marks mean</h2>
+          <Legend />
+          <p>
+            We do not open links or test anything. We compare what was asked with what was said, so you know where to
+            look.
+          </p>
+        </section>
       </div>
-      <section className="plain">
-        <h2>What the marks mean</h2>
-        <Legend />
-        <p>
-          We do not open links or test anything. We compare what was asked with what was said, so you know where to look.
-        </p>
-      </section>
     </main>
   );
 }

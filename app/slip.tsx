@@ -84,10 +84,9 @@ export function Slip({
         <CopyButton text={state.update}>Copy this update</CopyButton>
         {reported && message && <CopyButton text={message}>Copy one message about every gap</CopyButton>}
       </div>
-      {reported && (
-        <p className="hint" style={{ marginTop: "1rem", maxWidth: "58ch" }}>
-          &ldquo;Shown&rdquo; means they gave you something to look at. It does not mean it is right.
-          {kind === "yours" && " Look for yourself, then tick the box."}
+      {reported && onTick && (
+        <p className="hint" style={{ marginTop: "1rem" }}>
+          When you have looked at something yourself, tick its box.
         </p>
       )}
 
