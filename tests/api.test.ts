@@ -119,8 +119,9 @@ test("review M8: a visitor is one IPv4 address or one IPv6 block, from the heade
   assert.equal(from("2001:db8:1:2::1:46532"), "2001:db8:1:2::/64");
   assert.equal(from("2001:0db8:0001:0002::1:443"), "2001:db8:1:2::/64");
   assert.equal(from("2001:db8::1:443"), "2001:db8:0:0::/64");
+  assert.equal(from("2001:db8::a:b:c:d:4653"), "2001:db8:0:0::/64");
   assert.notEqual(from("2001:db8:1:3::1:443"), from("2001:db8:1:2::1:443"));
-  assert.equal(from("::ffff:0909:0909"), "9.9.9.9");
+  assert.equal(from("::ffff:0909:0909:443"), "9.9.9.9");
   assert.equal(from("nonsense"), "unknown");
   assert.equal(visitorOf(new Headers({ "x-forwarded-for": "6.6.6.6" })), "unknown");
 });

@@ -39,7 +39,9 @@ export function visitorOf(headers: Headers): string {
   const value = headers.get("cloudfront-viewer-address")?.trim() ?? "";
   // It ends in a port: 1.2.3.4:5678, [2001:db8::1]:5678 or 2001:db8::1:5678.
   const bracketed = /^\[([^\]]+)\]/.exec(value)?.[1];
-  const address = bracketed ?? (isIPv4(value) || isIPv6(value) ? value : value.replace(/:\d{1,5}$/, ""));
+  // Cut the port first. A short port can also be read as one more group of an IPv6 address.
+  const cut = value.replace(/:\d{1,5}$/, "");
+  const address = bracketed ?? (isIPv4(cut) || isIPv6(cut) ? cut : value);
   if (isIPv4(address)) return address;
   if (!isIPv6(address)) return "unknown";
   // The URL parser writes every form of an IPv6 address the same way.
