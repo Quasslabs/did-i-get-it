@@ -77,6 +77,17 @@ export function mcpRoute(service: Service) {
           },
           async ({ key: k }) => reply(() => ai.get(k)),
         );
+        server.registerTool(
+          "delete_check",
+          {
+            title: "Delete a check",
+            description:
+              "Erase a check that an AI started: the request, the list and every report, for everyone who has the link. It cannot be undone. Only call this when the person asks for it. It does not work on a check the person started.",
+            inputSchema: z.object({ key }),
+            annotations: { destructiveHint: true },
+          },
+          async ({ key: k }) => reply(() => ai.remove(k)),
+        );
       },
       { serverInfo: { name: "did-i-get-it", version: "0.2.0" } },
     );

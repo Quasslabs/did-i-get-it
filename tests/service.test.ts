@@ -166,8 +166,38 @@ test("a check started by an AI gives out no key that can tick an item", async ()
   assert.equal((await service.read(started.view)).startedBy, "ai");
   await assert.rejects(service.setChecked(started.key, 1, true, SEEN), status(403));
   await assert.rejects(service.setChecked(started.view, 1, true, SEEN), status(403));
-  await service.remove(started.view);
-  await assert.rejects(service.read(started.key), status(404));
+});
+
+test("a shared link can never delete, whoever started the check", async () => {
+  const { service, db } = await setup();
+  const left = async () => (await db.query("select count(*)::int as n from public.checks"))[0].n;
+
+  const ai = await service.startForAgent("x", "v");
+  await assert.rejects(service.remove(ai.view), /Only the AI that started this check/);
+  assert.equal((await service.read(ai.view)).canDelete, false);
+  assert.equal(await left(), 1);
+  assert.equal((await service.read(ai.key)).canDelete, true);
+  await service.remove(ai.key);
+  assert.equal(await left(), 0);
+  await assert.rejects(service.read(ai.view), status(404));
+
+  const { key } = await service.startForPerson("x", "v");
+  const { agent, view } = (await service.read(key)).keys!;
+  for (const other of [agent, view]) {
+    await assert.rejects(service.remove(other), /Only the person who started this check/);
+    assert.equal((await service.read(other)).canDelete, false);
+  }
+  assert.equal(await left(), 1);
+  assert.equal((await service.read(key)).canDelete, true);
+});
+
+test("deleting one check leaves every other check alone", async () => {
+  const { service } = await setup();
+  const one = await service.startForAgent("first", "v");
+  const two = await service.startForAgent("second", "v");
+  await service.remove(one.key);
+  assert.equal((await service.read(two.key)).request, "second");
+  assert.equal((await service.read(two.key)).items.length, 3);
 });
 
 test("reports: labels come from our rules, ticked items are locked, and finishing closes it", async () => {

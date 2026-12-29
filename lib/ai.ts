@@ -2,7 +2,7 @@ import { z } from "zod";
 import { answer, bearer, readBody, visitorOf } from "./http.ts";
 import { ServiceError, type Service, type State } from "./service.ts";
 
-// The four things an AI can do. The MCP server and the plain web API both call these.
+// The things an AI can do. The MCP server and the plain web API both call these.
 
 export const inputs = {
   start: z.object({
@@ -51,13 +51,17 @@ export function aiActions(service: Service, origin: string, visitor: string) {
         key,
         page: pageLink(origin, view),
         items,
-        next: "Report every item with report_item, then call finish_check and give the person the page link. Keep the key to yourself.",
+        next: "Report every item with report_item, then call finish_check and give the person the page link. Keep the key to yourself. If the person wants this check erased, call delete_check: their link cannot delete it.",
       };
     },
     report: (key: unknown, input: z.infer<typeof inputs.report>) => service.report(key, input),
     async finish(key: unknown) {
       const { state, view } = await service.finish(key);
       return { ...forAgent(state), page: pageLink(origin, view) };
+    },
+    async remove(key: unknown) {
+      await service.remove(key);
+      return { deleted: true };
     },
     async get(key: unknown) {
       return forAgent(await service.read(key));
@@ -72,7 +76,7 @@ function parse<T extends z.ZodType>(shape: T, body: unknown): z.infer<T> {
   throw new ServiceError(400, `Check "${first.path.join(".") || "the request"}": ${first.message}`);
 }
 
-export function aiRoute(service: Service, action: "start" | "report" | "finish" | "get") {
+export function aiRoute(service: Service, action: "start" | "report" | "finish" | "get" | "delete") {
   return (request: Request) =>
     answer(async () => {
       const ai = aiActions(service, siteOrigin(), visitorOf(request.headers));
@@ -86,6 +90,8 @@ export function aiRoute(service: Service, action: "start" | "report" | "finish" 
           return ai.finish(key);
         case "get":
           return ai.get(key);
+        case "delete":
+          return ai.remove(key);
       }
     });
 }

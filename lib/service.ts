@@ -76,6 +76,10 @@ type CheckRow = {
   finished_at: Date | string | null;
 } & Row;
 
+// Whoever started a check can delete it. A shared link never can, because it gets passed around.
+const mayDelete = (role: Role, startedBy: "person" | "ai") =>
+  role === (startedBy === "person" ? "person" : "agent");
+
 const NOT_FOUND =
   "This check was not found. The link may be incomplete, or the check was deleted or is older than 30 days.";
 
@@ -192,7 +196,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       update: updateLine(items, reported, role === "person"),
       items,
       canCheck: role === "person",
-      canDelete: role === "person" || (role === "viewer" && row.started_by === "ai"),
+      canDelete: mayDelete(role, row.started_by),
       ...(personKey ? { keys: { view: viewKey(agentKey(personKey)), agent: agentKey(personKey) } } : {}),
     };
   }
@@ -362,8 +366,13 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
 
     async remove(key: unknown): Promise<void> {
       const { role, row } = await find(key);
-      if (role !== "person" && !(role === "viewer" && row.started_by === "ai")) {
-        throw new ServiceError(403, "Only the person who started this check can delete it.");
+      if (!mayDelete(role, row.started_by)) {
+        throw new ServiceError(
+          403,
+          row.started_by === "ai"
+            ? "Only the AI that started this check can delete it, with its own key."
+            : "Only the person who started this check can delete it.",
+        );
       }
       await db.query("delete from public.checks where id = $1", [row.id]);
     },

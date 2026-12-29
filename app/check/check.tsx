@@ -199,6 +199,19 @@ export function Check() {
             </button>
           </section>
         )}
+        {!state.canDelete && (
+          <section>
+            <h2>Deleting this check</h2>
+            <p>
+              This link can only read.{" "}
+              {state.startedBy === "ai"
+                ? "To erase the check, ask the AI that started it to delete it."
+                : "To erase the check, ask the person who started it."}{" "}
+              If nobody does, it closes on{" "}
+              {new Date(state.expiresAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}.
+            </p>
+          </section>
+        )}
       </div>
     </main>
   );

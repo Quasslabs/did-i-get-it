@@ -46,12 +46,16 @@ export default function Page() {
           <li>
             <code>finish_check</code> takes <code>key</code>. Nothing can be reported after it.
           </li>
+          <li>
+            <code>delete_check</code> takes <code>key</code>. It erases a check that an AI started, for everyone. It does
+            not work on a check you started.
+          </li>
         </ul>
       </section>
       <section>
         <h2>For the AI: web API</h2>
         <p>
-          The same four actions with JSON. Send the key as <code>Authorization: Bearer KEY</code>.
+          The same actions with JSON. Send the key as <code>Authorization: Bearer KEY</code>.
         </p>
         <ul>
           <li>
@@ -65,6 +69,9 @@ export default function Page() {
           </li>
           <li>
             <code>POST /api/ai/finish</code>
+          </li>
+          <li>
+            <code>DELETE /api/ai/check</code>
           </li>
         </ul>
       </section>

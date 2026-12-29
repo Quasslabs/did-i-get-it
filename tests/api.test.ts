@@ -36,11 +36,11 @@ function client(route: (r: Request) => Promise<Response>) {
   return { send, rpc, tool };
 }
 
-test("PR 1 item 11: MCP lists four tools, and none of them can tick an item", async () => {
+test("PR 1 item 11: MCP lists five tools, and none of them can tick an item", async () => {
   const { service } = await setup();
   const { result } = await client(mcpRoute(service)).rpc("tools/list");
   assert.deepEqual(result.tools.map((t: { name: string }) => t.name).sort(), [
-    "finish_check", "get_check", "report_item", "start_check",
+    "delete_check", "finish_check", "get_check", "report_item", "start_check",
   ]);
 });
 
@@ -60,6 +60,28 @@ test("PR 1 item 11: an AI can start, report, finish and read a check over MCP", 
   const late = await tool("report_item", { key, item: 3, status: "done" });
   assert.equal(late.isError, true);
   assert.match(late.data.error, /closed/);
+});
+
+test("delete_check erases an AI's own check, and never one a person started or a shared link", async () => {
+  const { service } = await setup();
+  const { tool } = client(mcpRoute(service));
+  const { key, page } = (await tool("start_check", { request: "x" })).data;
+  const view = page.split("#")[1];
+  assert.equal((await tool("delete_check", { key: view })).isError, true);
+  assert.deepEqual((await tool("delete_check", { key })).data, { deleted: true });
+  assert.equal((await tool("get_check", { key })).isError, true);
+
+  const person = (await service.startForPerson("x", "v")).key;
+  const agent = (await service.read(person)).keys!.agent;
+  assert.match((await tool("delete_check", { key: agent })).data.error, /Only the person/);
+  assert.equal((await service.read(person)).items.length, 3);
+
+  const web = (k: string) =>
+    aiRoute(service, "delete")(new Request(`${BASE}/api/ai/check`, { method: "DELETE", headers: { authorization: `Bearer ${k}` } }));
+  const again = await service.startForAgent("x", "v");
+  assert.equal((await web(again.view)).status, 403);
+  assert.equal((await web(agent)).status, 403);
+  assert.equal((await web(again.key)).status, 200);
 });
 
 test("PR 1 item 11: MCP refuses batches, oversized bodies, bad keys and made-up statuses", async () => {
