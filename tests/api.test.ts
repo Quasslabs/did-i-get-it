@@ -143,7 +143,7 @@ test("our advice never carries a link planted in the request", async () => {
       { text: "Move it", howToCheck: "Open the page on your phone." },
       { text: "Paint it" },
     ],
-  }).model.listItems("x");
+  }).model.listItems("Add a form, fix it, move it and paint it.");
   assert.deepEqual(items.map((i) => i.howToCheck), [
     "Ask to be shown this, and try it yourself.",
     "Ask to be shown this, and try it yourself.",
