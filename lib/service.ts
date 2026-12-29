@@ -91,11 +91,20 @@ function text(value: unknown, what: string, max: number): string {
     throw new ServiceError(413, `That is too long. The limit is ${max.toLocaleString("en-US")} characters.`);
   }
   // Invisible control characters and broken halves of characters mean nothing to a reader and
-  // cost up to six times more than letters. Tabs and line breaks stay.
-  const plain = value.toWellFormed().replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
+  // cost up to six times more than letters. Tabs stay, and every kind of line break becomes one.
+  const plain = value
+    .toWellFormed()
+    .replace(/\r\n?|[\v\f]/g, "\n")
+    .replace(/[\u0000-\u0008\u000e-\u001f\u007f]/g, "");
   if (plain.trim() === "") throw new ServiceError(400, `Add ${what} first.`);
-  if (Buffer.byteLength(plain) > LIMITS.textBytes) {
-    throw new ServiceError(413, "That is too long for one check. Split it into two and check each part.");
+  // Measured as it is sent, and as it reads with every sign written out in full: one Arabic
+  // sign stands for eighteen letters.
+  const bytes = Math.max(Buffer.byteLength(JSON.stringify(plain)), Buffer.byteLength(plain.normalize("NFKC")));
+  if (bytes > LIMITS.textBytes) {
+    throw new ServiceError(
+      413,
+      "That is too long for one check. Some alphabets reach the limit sooner. Split it into two and check each part.",
+    );
   }
   return plain;
 }
@@ -145,13 +154,13 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
     }
   }
 
-  async function ask<T>(work: Promise<T>): Promise<T> {
+  async function ask<T>(work: Promise<T>, tooMuch: string): Promise<T> {
     try {
       return await work;
     } catch (error) {
       // Name and status only. An error's message can quote the text that was pasted.
       if (error instanceof TooMuchError) {
-        throw new ServiceError(422, "That asks for more things than one check can hold. Split it into two and check each part.");
+        throw new ServiceError(422, tooMuch);
       }
       const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
       console.error("model call failed", e?.name, e?.$metadata?.httpStatusCode);
@@ -217,7 +226,10 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
     const asked = text(request, "what you asked for", LIMITS.text);
     await sweep();
     await takeOne(visitor);
-    const items = await ask(model.listItems(asked));
+    const items = await ask(
+      model.listItems(asked),
+      "That asks for more things than one check can hold. Split it into two and check each part.",
+    );
     if (items.length === 0) {
       throw new ServiceError(422, "We could not find anything being asked for in that text. Paste the message where you asked for the work.");
     }
@@ -279,7 +291,10 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
         "select n, text from public.items where check_id = $1 order by n",
         [row.id],
       );
-      const findings = await ask(model.matchReply(items.map((i) => i.text), said));
+      const findings = await ask(
+        model.matchReply(items.map((i) => i.text), said),
+        "That reply covers more than we can compare at once. Paste it in two parts, one after the other.",
+      );
       const byItem = new Map<number, Finding[]>();
       for (const f of findings) {
         const mine = byItem.get(f.id) ?? [];
