@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sample } from "../lib/sample.ts";
 import { followUp, gapMessage } from "../lib/words.ts";
-import { isAbout, judge, judgeReport, passageFor, prepare } from "../lib/labels.ts";
+import { hasProof, isAbout, judge, judgeReport, passageFor, prepare } from "../lib/labels.ts";
 
 const see = (item: string, reply: string, evidenceQuote: string | null, claimQuote: string | null = null, saysDone = true) =>
   judge(item, { id: 1, saysDone, claimQuote, evidenceQuote }, reply);
@@ -181,13 +181,60 @@ test("one proof after two items in a sentence proves only the item it names, or 
 
 test("a claim that came with something to look at is not asked for a link as if there was none", () => {
   const quote = "All sorted, see https://example.com/x7Yq2";
-  assert.match(followUp("Fix the menu", "Only claimed", quote) ?? "", /Is what you sent for this one/);
+  assert.match(followUp("Fix the menu", "Only claimed", quote) ?? "", /could not tell which part of what you sent shows it/);
   assert.match(followUp("Fix the menu", "Only claimed", "All sorted") ?? "", /send me a link or a picture/);
   const message = gapMessage([
     { text: "Fix the menu", label: "Only claimed", quote },
     { text: "Paint the door", label: "Only claimed", quote: "Painted" },
   ]) ?? "";
   assert.match(message, /for each\?\n- Paint the door\n\nYou said these are done too[^\n]*\n- Fix the menu/);
+});
+
+test("review: a proof that fits another item better, or shows no work, is not Shown", () => {
+  const got = (item: string, other: string, reply: string) =>
+    judge(item, { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, [item, other]).label;
+  for (const [item, other, reply] of [
+    ["Repair the roof", "Send an itemised invoice", "The roof is repaired, itemised invoice attached: roof-invoice.pdf"],
+    ["Repair the roof", "Send the invoice", "The roof is repaired, invoice attached: roof-invoice.pdf"],
+    ["Renew my passport", "Send passport photos", "Your passport is renewed, photos attached: passport-photos.zip"],
+    ["Fix the phone menu", "Translate the menu into French", "Phone menu fixed, French version: https://example.com/menu-fr"],
+    ["Fix the garden gate", "Cut the hedge", "The garden gate is fixed, here is the old one: old-gate.jpg"],
+    ["Renew the business licence", "Pay the rent", "The business licence is renewed, business plan attached: business-plan.pdf"],
+    ["Reserve the Lisbon hotel near the beach", "Book flights", "The Lisbon hotel near the beach is reserved, map at https://maps.example.com/lisbon-beach"],
+    ["Add a contact form", "Fix the logo", "The contact form is done, modelled on https://competitor.example.com/contact-form."],
+    ["Fix the checkout bug", "Speed up search", "The checkout bug is fixed, 14 search tests passed"],
+    ["File the tax return", "Pay the bill", "The tax return is filed, instructions are at https://www.example.gov/tax-return"],
+  ]) {
+    assert.equal(got(item, other, reply), "Only claimed", reply);
+  }
+  assert.equal(got("Replace the sink tap", "Send photos when finished", "Tap is replaced, photo attached new-tap.jpg."), "Shown");
+  assert.equal(got("Make a page with a map", "Fix the logo", "The page with a map is up: https://example.com/map"), "Shown");
+});
+
+test("review: a link in the next sentence stays in the quote", () => {
+  const reply = "The contact form is done. You can see it here: https://example.com/x7Yq2.";
+  const { label, quote } = see(FORM, reply, "You can see it here: https://example.com/x7Yq2.", "The contact form is done.");
+  assert.equal(label, "Only claimed");
+  assert.ok(hasProof(quote));
+});
+
+test("review: long runs of signs and very long links stay quick", () => {
+  const item = "Fix the form";
+  const started = performance.now();
+  for (const end of ["!", ".", ".,"]) {
+    const reply = `The form is done https://a.co/${end.repeat(11_900 / end.length)}x`;
+    for (let i = 0; i < 60; i++) followUp(item, "Only claimed", reply);
+  }
+  const link = `The form is done https://a.co/${Array.from({ length: 2_900 }, (_, i) => i.toString(36)).join("-")}`;
+  const list = Array.from({ length: 60 }, (_, i) => `Fix the form number ${i} with blue doors, green walls and window ${i * 7}`);
+  const prepared = prepare(link);
+  for (const one of list) judge(one, { id: 1, saysDone: true, claimQuote: link.slice(0, 1_900), evidenceQuote: link.slice(0, 1_900) }, prepared, list);
+  assert.ok(performance.now() - started < 1_500, `${performance.now() - started} ms`);
+});
+
+test("review: a different price is not called unfinished work", () => {
+  const message = followUp("Keep the total under $4,000", "Not finished", "It comes to $4,350.") ?? "";
+  assert.doesNotMatch(message, /You said|left to do/);
 });
 
 test("asking for a draft does not make the draft unfinished", () => {

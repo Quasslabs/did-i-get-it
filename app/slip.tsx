@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { hasProof } from "../lib/labels.ts";
+import { hasProof, LINK_END } from "../lib/labels.ts";
 import type { Item, State } from "../lib/service.ts";
 import { gapMessage, MEANING, UNSURE } from "../lib/words.ts";
 import { Box, Legend, type Mark } from "./parts.tsx";
@@ -36,7 +36,7 @@ function WithLinks({ text }: { text: string }) {
   const parts: React.ReactNode[] = [];
   let at = 0;
   for (const m of text.matchAll(LINK)) {
-    const url = m[0].replace(/[.,;:!?]+$/, "");
+    const url = m[0].replace(LINK_END, "");
     parts.push(
       text.slice(at, m.index),
       <a key={m.index} href={url} target="_blank" rel="noopener noreferrer nofollow">
@@ -59,7 +59,7 @@ const tidy = (text: string) => text.replace(/\*\*|`/g, "");
 const meaning = (item: Item, mark: Mark) =>
   mark === "Only claimed" && hasProof(item.quote) ? UNSURE : MEANING[mark];
 
-const linksIn = (text: string | null) => new Set((text?.match(LINK) ?? []).map((l) => l.replace(/[.,;:!?]+$/, "")));
+const linksIn = (text: string | null) => new Set((text?.match(LINK) ?? []).map((l) => l.replace(LINK_END, "")));
 
 export function Slip({
   state,

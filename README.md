@@ -20,18 +20,18 @@ Built for the AWS Amplify Your Ideas competition with Next.js on AWS Amplify, Am
 
 1. The model reads the request and writes the list. It does this before it sees any reply, so a reply cannot talk an item off the list.
 2. The model reads the reply and points at the words about each item.
-3. Plain rules in [lib/labels.ts](lib/labels.ts) pick the mark. "Shown" needs a real quote from the reply that holds a link, a file or a test result, in words about that item and no other.
+3. Plain rules in [lib/labels.ts](lib/labels.ts) pick the mark. "Shown" needs a real quote from the reply that holds a link, a file or a test result, in words that fit that item better than the others.
 4. When the rules are in doubt, the mark drops to "Only claimed". Wrongly saying "Shown" is the worse mistake.
 
-It does not open links, test anything or judge quality. Pasted text is never treated as instructions.
+It does not open links, test anything or judge quality. The model is told never to follow instructions in pasted text, and it cannot pick a mark by itself.
 
 ## How well it works
 
-On 24 made-up conversations the code had never seen (136 requests), it found 135 of the 136 things asked for, and none of its 22 "Shown" marks was wrong. 87% of all marks were right. Nearly every wrong one was too careful: it said "Only claimed" where a reader would accept the proof. How that was measured, and what it was before: [docs/accuracy.md](docs/accuracy.md).
+On 24 made-up conversations the code had never seen (136 requests), it found 135 of the 136 things asked for, and none of its "Shown" marks was wrong. 87% of all marks were right. Nearly every wrong one was too careful: it said "Only claimed" where a reader would accept the proof. How that was measured, and what it was before: [docs/accuracy.md](docs/accuracy.md).
 
 ## Run it
 
-You need Node 22 or later. The tests need nothing else: they use an in-memory Postgres and no model.
+You need Node 22.18 or later. The tests need nothing else: they use an in-memory Postgres and no model.
 
 ```bash
 npm ci --ignore-scripts
@@ -75,10 +75,10 @@ Claude Haiku 4.5. It is one setting, `AI_MODEL_ID`, for each environment. Keep t
 
 To change it, in this order, so the site never asks for a model it may not use:
 
-1. Add the model to the `OneModel` statement in the policy `did-i-get-it-only` on the environment's role. This lists the names to add: `aws bedrock get-inference-profile --inference-profile-identifier <model id>`
+1. Allow the new model in the environment's role. On our own copy that is the `OneModel` statement in a policy we named `did-i-get-it-only`. On yours it is what `integration connect bedrock` made. This lists the names to add: `aws bedrock get-inference-profile --inference-profile-identifier <model id>`
 2. Set it: `aws amplifygen3 var set AI_MODEL_ID <model id> -e preview`
 3. Deploy.
-4. Take the old model out of `OneModel`, so the role allows only one.
+4. Take the old model out of the role, so it allows only one.
 
 The server log says which model answered, in lines that start with `model used`. The accuracy above is for Haiku 4.5 only.
 
@@ -88,4 +88,4 @@ English only. The rules look for English words such as "not" and "later", and Ha
 
 ## Privacy
 
-No accounts. Each check has its own long random links: a private one, one to share that can only read, and one for an AI that can report but never tick. Checks close after 30 days and can be deleted at any time. The server never opens a link that somebody pasted.
+No accounts. Pasted text is sent to an AI model on Amazon Web Services and stored, and the people who run the site could read it. Each check has its own long random links: a private one, one to share that can only read, and one for an AI that can report but never tick. Checks close after 30 days and can be deleted at any time. A backup can keep one for about a day longer. The server never opens a link that somebody pasted.

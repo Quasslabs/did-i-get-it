@@ -8,8 +8,8 @@ export const MEANING: Record<Label | "You checked it", string> = {
   "You checked it": "You looked at it yourself.",
 };
 
-// For a claim whose sentence holds a link or file that may belong to something else.
-export const UNSURE = "They said it is done. We could not tell whether the link, file or test they gave is for this.";
+// For a claim that came with a link or file that may be about something else, or with doubtful words.
+export const UNSURE = "They said it is done and gave something, but it is not clear that it shows this.";
 
 type Counted = { label: Label; checked: boolean };
 
@@ -45,11 +45,11 @@ export function followUp(item: string, label: Label, quote: string | null = null
       return null;
     case "Only claimed":
       if (hasProof(quote)) {
-        return `Thanks for the update. You said this is done: ${thing}. Is what you sent for this one? If not, could you send me something I can look at?`;
+        return `Thanks for the update. You said this is done: ${thing}. I could not tell which part of what you sent shows it. Could you point me to it?`;
       }
       return `Thanks for the update. You said this is done: ${thing}. Could you send me a link or a picture so I can see it?`;
     case "Not finished":
-      return `Thanks for telling me about this one: ${thing}. What is left to do, and when do you expect it to be ready?`;
+      return `Thanks for the update. From what you wrote, this does not look finished the way I asked: ${thing}. What is the plan for it?`;
     case "Not mentioned":
       return `Thanks for the update. I did not see anything about this: ${thing}. Is it done? If so, could you send me a link or a picture?`;
   }
@@ -65,7 +65,7 @@ export function gapMessage(items: { text: string; label: Label; quote: string | 
     ["You said these are done. Could you send me a link or a picture for each?", lines("Only claimed", false)],
     ["You said these are done too. Which link, file or test shows each one?", lines("Only claimed", true)],
     ["I did not see anything about these. Are they done?", lines("Not mentioned")],
-    ["You said these are not finished. What is left, and when do you expect them to be ready?", lines("Not finished")],
+    ["From what you wrote, these do not look finished the way I asked. What is the plan for each?", lines("Not finished")],
   ] as const;
   const parts = groups.filter(([, l]) => l.length > 0).map(([ask, l]) => `${ask}\n${l.join("\n")}`);
   return parts.length === 0 ? null : `Thanks for the update.\n\n${parts.join("\n\n")}\n\nThank you!`;

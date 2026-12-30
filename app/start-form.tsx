@@ -11,7 +11,7 @@ export function StartForm({ open, max, perDay }: { open: boolean; max: number; p
 
   if (!open) {
     return (
-      <div className="slip">
+      <div className="slip" id="start">
         <h2 className="update">New checks are switched off for now.</h2>
         <p>You can still see how it works.</p>
         <p style={{ marginTop: "1rem" }}>

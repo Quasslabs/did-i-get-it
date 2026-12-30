@@ -115,14 +115,15 @@ export function Check() {
       <textarea
         id="reply"
         style={state.reply ? { minHeight: "5rem" } : undefined}
-        aria-describedby="reply-hint"
+        aria-describedby={error && replyFailed ? "reply-hint reply-error" : "reply-hint"}
+        aria-invalid={error && replyFailed ? true : undefined}
         maxLength={LIMITS.text}
         value={reply}
         onChange={(e) => setReply(e.target.value)}
         placeholder="Hi, all done! The booking page is live at..."
       />
       {error && replyFailed && (
-        <p className="error" role="alert" style={{ marginTop: "1rem" }}>
+        <p className="error" id="reply-error" role="alert" style={{ marginTop: "1rem" }}>
           {error}
         </p>
       )}

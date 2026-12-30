@@ -10,13 +10,15 @@ All conversations are made up. Each has a request, a reply and an answer key. A 
 
 | Set | Used for | Found | False "Shown" | Right mark, old code | Right mark, new code |
 |---|---|---|---|---|---|
-| A, 20 conversations | The first version was tuned on it | 99 of 99 | 0 | 94% | 98% |
-| B, 24 | Finding problems | 133 of 134 | 0 | 68% | 93% |
-| C, 24 | Sealed, then opened | 135 of 136 | old 1, new 0 | 70% | 82%, and 93% after more fixes |
-| D, 24 | Sealed, then opened | 136 of 137 | old 2, new 2, then 0 | 68% | 90%, and 93% after more fixes |
-| **E, 24** | **Sealed. No label rule was changed after it was opened** | **135 of 136** | **0 of 22** | not run | **87%** |
+| A, 20 conversations | The first version was tuned on it | 99 of 99 | 0 | 94% | 96% |
+| B, 24 | Finding problems | 133 of 134 | 0 | 68% | 92% |
+| C, 24 | Sealed, then opened | 135 of 136 | old 1, new 0 | 70% | 82%, and 91% after more fixes |
+| D, 24 | Sealed, then opened | 136 of 137 | old 2, new 2, then 0 | 68% | 90%, and 92% after more fixes |
+| **E, 24** | **Sealed. Never used to improve anything** | **135 of 136** | **0** | not run | **87%** |
 
-**Set E is the fair number.** The others were used to find and fix problems, so they flatter the new code. The "after more fixes" figures are the saved model answers judged again by the final rules.
+**Set E is the fair number.** It was opened once, on finished code: 0 of 22 "Shown" marks were wrong and 87.4% of marks were right. A code review then found replies outside these sets that could still trick the rules, so they were made stricter. The saved answers of set E judged by the final rules give 0 of 21 and 86.7%.
+
+The other sets were used to find and fix problems, so they flatter the new code. The "after more fixes" figures are the saved model answers judged again by the final rules.
 
 ## What was wrong
 
@@ -27,6 +29,6 @@ All conversations are made up. Each has a request, a reply and an answer key. A 
 
 ## What is still wrong
 
-- 17 of the 135 marks on set E were wrong. Sixteen said "Only claimed" where the key says "Shown". In those cases the reply did give something, but the rules could not tie it to the item. The page then says it could not tell, instead of saying there was nothing.
+- **Real proof is often not credited.** The key of set E has 38 items with proof, and the app marked 21 of them "Shown". The other 17 became "Only claimed". Usually the page then says that it is not clear what the link or file shows. That is the price of never saying "Shown" by mistake.
 - One called an unfinished item "Only claimed".
 - Every conversation here was written by an AI. Real ones are messier, and nobody has measured those yet.
