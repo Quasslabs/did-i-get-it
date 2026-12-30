@@ -26,9 +26,12 @@ function Example() {
           </li>
         ))}
       </ul>
-      <a className="button" href="/sample">
-        Open this example
-      </a>
+      <div className="row">
+        <a className="button" href="/sample">
+          Open this example
+        </a>
+        <a href="#start">Check your own</a>
+      </div>
     </section>
   );
 }

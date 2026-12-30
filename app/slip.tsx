@@ -94,7 +94,7 @@ export function Slip({
       </h1>
       {reported && message && (
         <div className="row">
-          <CopyButton text={message}>Copy a message that asks about the rest</CopyButton>
+          <CopyButton text={message}>Copy a message about the rest</CopyButton>
         </div>
       )}
       {reported && onTick && (
@@ -127,7 +127,7 @@ export function Slip({
                 </span>
               )}
               <div className="body">
-                <h3>{item.text}</h3>
+                <h2>{item.text}</h2>
                 {(reported || item.checked) && (
                   <p>
                     <span className="label">{item.checked && kind !== "yours" ? "Ticked by hand" : mark}.</span>{" "}
