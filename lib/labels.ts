@@ -254,12 +254,13 @@ function wordsFor(text: string, from: number, to: number, own: Set<string>, othe
   const proof = text.slice(from, to);
   const title = rowTitle(text, from);
   if (title) return `${title} ${proof}`;
-  const named = [...contentWords(proof)].some((w) => !PAPERS.has(w) && [...own].some((o) => sameStart(o, w)));
+  const named = names(proof, own);
+  const namesOther = names(proof, others);
   // "The booking page is live and people can pick a day: example.com/book". The link names the item,
-  // so words in between that belong to nothing else on the list are only more about the same thing.
+  // so the words in between do not matter, unless it names something else on the list as well.
   const useful = (piece: string) =>
     named && others.size > 0
-      ? [...contentWords(piece)].some((w) => own.has(w) || (others.has(w) && !POINTING.has(w)))
+      ? [...contentWords(piece)].some((w) => own.has(w) || (namesOther && others.has(w) && !POINTING.has(w)))
       : says(piece, named ? new Set([...POINTING, ...PAPERS]) : POINTING);
   const before = text.slice(Math.max(0, from - NEAR), from).replace(LINK, "|").split(SEPARATOR).reverse();
   if (useful(before[0])) return `${before[0]} ${proof}`;
@@ -271,6 +272,24 @@ function wordsFor(text: string, from: number, to: number, own: Set<string>, othe
   const earlier = last === -1 ? undefined : before.slice(0, last + 1).reverse().join(" ");
   if (useful(labelled)) return earlier ? proof : `${proof} ${labelled}`;
   return `${earlier ?? ""} ${proof}`;
+}
+
+// Does the file or link itself name one of these words?
+const names = (proof: string, words: Set<string>) =>
+  [...contentWords(proof)].some((w) => !POINTING.has(w) && !PAPERS.has(w) && [...words].some((o) => sameStart(o, w)));
+
+// "The bus is booked and the juniors are registered, bus-ticket.pdf" proves the bus only. A proof
+// that is just tacked on after two different items counts for the one it names. When it names
+// neither, nobody can tell, so it counts for neither.
+function belongsElsewhere(text: string, from: number, to: number, own: Set<string>, others: Set<string>): boolean {
+  if (names(text.slice(from, to), own)) return false;
+  const lead = text.slice(Math.max(0, from - NEAR), from).replace(LINK, "|").split(/[|\n]/).at(-1)!;
+  // "Tickets are on sale at LINK" says it outright. Only a proof set off by a sign is in doubt.
+  if (!/(?:[:,(]|[-\u2013\u2014])\s*$/.test(lead)) return false;
+  return lead.split(SEPARATOR).some((piece) => {
+    const words = [...contentWords(piece)].filter((w) => !POINTING.has(w) && !PAPERS.has(w));
+    return words.some((w) => others.has(w)) && !words.some((w) => own.has(w));
+  });
 }
 
 export function judge(item: string, finding: Finding | undefined, from: string | Prepared, list: string[] = []): Verdict {
@@ -293,6 +312,7 @@ export function judge(item: string, finding: Finding | undefined, from: string |
       const near = part.proofs
         .filter((p) => p.from < passage.to && p.to > passage.from)
         .slice(0, MAX_LINKS)
+        .filter((p) => !belongsElsewhere(text, p.from + shift, p.to + shift, own, others))
         .map((p) => {
           const words = wordsFor(text, p.from + shift, p.to + shift, own, others);
           // A file is often named after the whole job, as in "Here is the sketch: cake-sketch.jpg".

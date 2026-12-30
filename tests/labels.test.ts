@@ -165,6 +165,20 @@ test("a link that names the item reaches back over words about nothing else on t
   assert.equal(got(list[0], "The booking page is live and the price list has moved: https://example.com/book-prices"), "Only claimed");
 });
 
+test("one proof after two items in a sentence proves only the item it names, or neither", () => {
+  const list = ["Book a minibus for the match", "Register the two juniors", "Restore the shop site from the backup", "Change every admin password"];
+  const got = (n: number, reply: string) =>
+    judge(list[n], { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, list).label;
+  const bus = "The minibus is booked and the two juniors are registered, minibus-confirmation.pdf.";
+  assert.equal(got(0, bus), "Shown");
+  assert.equal(got(1, bus), "Only claimed");
+  const site = "The shop site is restored from the backup and every admin password has been changed: https://www.example.net/.";
+  assert.equal(got(2, site), "Only claimed");
+  assert.equal(got(3, site), "Only claimed");
+  // Said in so many words, the link belongs to the thing it is "at".
+  assert.equal(got(2, "Every admin password is changed and the shop site is restored at https://www.example.net/."), "Shown");
+});
+
 test("asking for a draft does not make the draft unfinished", () => {
   const item = "Upload the episode as a draft";
   const got = (reply: string) => judge(item, { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, [item, "Cut the intro"]).label;
