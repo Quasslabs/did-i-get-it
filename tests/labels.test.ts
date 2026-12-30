@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sample } from "../lib/sample.ts";
-import { gapMessage } from "../lib/words.ts";
+import { followUp, gapMessage } from "../lib/words.ts";
 import { isAbout, judge, judgeReport, passageFor, prepare } from "../lib/labels.ts";
 
 const see = (item: string, reply: string, evidenceQuote: string | null, claimQuote: string | null = null, saysDone = true) =>
@@ -177,6 +177,17 @@ test("one proof after two items in a sentence proves only the item it names, or 
   assert.equal(got(3, site), "Only claimed");
   // Said in so many words, the link belongs to the thing it is "at".
   assert.equal(got(2, "Every admin password is changed and the shop site is restored at https://www.example.net/."), "Shown");
+});
+
+test("a claim that came with something to look at is not asked for a link as if there was none", () => {
+  const quote = "All sorted, see https://example.com/x7Yq2";
+  assert.match(followUp("Fix the menu", "Only claimed", quote) ?? "", /Is what you sent for this one/);
+  assert.match(followUp("Fix the menu", "Only claimed", "All sorted") ?? "", /send me a link or a picture/);
+  const message = gapMessage([
+    { text: "Fix the menu", label: "Only claimed", quote },
+    { text: "Paint the door", label: "Only claimed", quote: "Painted" },
+  ]) ?? "";
+  assert.match(message, /for each\?\n- Paint the door\n\nYou said these are done too[^\n]*\n- Fix the menu/);
 });
 
 test("asking for a draft does not make the draft unfinished", () => {

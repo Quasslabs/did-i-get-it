@@ -75,7 +75,7 @@ const items = parts.map((part, i) => {
     checked: false,
     note: null,
     source: verdict.label === "Not mentioned" ? null : ("reply" as const),
-    ask: followUp(part.text, verdict.label),
+    ask: followUp(part.text, verdict.label, verdict.quote),
   };
 });
 

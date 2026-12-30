@@ -1,4 +1,4 @@
-import type { Label } from "./labels.ts";
+import { hasProof, type Label } from "./labels.ts";
 
 export const MEANING: Record<Label | "You checked it", string> = {
   Shown: "They gave you something to look at. That does not mean it is right.",
@@ -7,6 +7,9 @@ export const MEANING: Record<Label | "You checked it", string> = {
   "Not mentioned": "You asked for it and they said nothing about it.",
   "You checked it": "You looked at it yourself.",
 };
+
+// For a claim whose sentence holds a link or file that may belong to something else.
+export const UNSURE = "They said it is done. We could not tell whether the link, file or test they gave is for this.";
 
 type Counted = { label: Label; checked: boolean };
 
@@ -35,12 +38,15 @@ export function updateLine(items: Counted[], reported: boolean, yours = true): s
   return `${asked} ${line[0].toUpperCase()}${line.slice(1)}.`;
 }
 
-export function followUp(item: string, label: Label): string | null {
+export function followUp(item: string, label: Label, quote: string | null = null): string | null {
   const thing = `"${item.replace(/[.\s]+$/, "")}"`;
   switch (label) {
     case "Shown":
       return null;
     case "Only claimed":
+      if (hasProof(quote)) {
+        return `Thanks for the update. You said this is done: ${thing}. Is what you sent for this one? If not, could you send me something I can look at?`;
+      }
       return `Thanks for the update. You said this is done: ${thing}. Could you send me a link or a picture so I can see it?`;
     case "Not finished":
       return `Thanks for telling me about this one: ${thing}. What is left to do, and when do you expect it to be ready?`;
@@ -50,11 +56,14 @@ export function followUp(item: string, label: Label): string | null {
 }
 
 // Every gap in one message, for people who would rather send one email than five.
-export function gapMessage(items: { text: string; label: Label }[]): string | null {
-  const lines = (label: Label) =>
-    items.filter((i) => i.label === label).map((i) => `- ${i.text.replace(/[.\s]+$/, "")}`);
+export function gapMessage(items: { text: string; label: Label; quote: string | null }[]): string | null {
+  const lines = (label: Label, proof?: boolean) =>
+    items
+      .filter((i) => i.label === label && (proof === undefined || hasProof(i.quote) === proof))
+      .map((i) => `- ${i.text.replace(/[.\s]+$/, "")}`);
   const groups = [
-    ["You said these are done. Could you send me a link or a picture for each?", lines("Only claimed")],
+    ["You said these are done. Could you send me a link or a picture for each?", lines("Only claimed", false)],
+    ["You said these are done too. Which link, file or test shows each one?", lines("Only claimed", true)],
     ["I did not see anything about these. Are they done?", lines("Not mentioned")],
     ["You said these are not finished. What is left, and when do you expect them to be ready?", lines("Not finished")],
   ] as const;

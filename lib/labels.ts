@@ -3,7 +3,7 @@
 //   1. the passage really is in the reply
 //   2. it holds a link, a file or a passing test count, inside the words the model pointed at
 //   3. the sentence, and the heading above it, do not say the work is unfinished
-//   4. the sentence shares enough words with the item to be about that item
+//   4. the words around it are about that item, and not about another item on the list
 // When in doubt the label drops to "Only claimed". Wrongly saying "Shown" is the worse mistake.
 
 export type Label = "Shown" | "Only claimed" | "Not finished" | "Not mentioned";
@@ -153,6 +153,9 @@ export function proofs(text: string): Proof[] {
   }
   return found;
 }
+
+// "They gave you nothing" would be untrue beside a quote like this, even when it is Only claimed.
+export const hasProof = (quote: string | null) => quote !== null && proofs(quote).length > 0;
 
 const SMALL_WORDS = new Set(
   "a an and are as at be been but by can could do does for from get had has have i if in into is it its make me my new of on or our please so that the their them then there they this to too up us want was we were when where which with would you your should must need needs able add added put set let sure page site website app create write give provide include keep not no all any each every one than least under over about his her he she him who".split(" "),

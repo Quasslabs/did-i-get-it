@@ -218,7 +218,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
         note: r.note as string | null,
         source: r.source as Item["source"],
         howToCheck: String(r.how_to_check),
-        ask: checked ? null : followUp(String(r.text), label),
+        ask: checked ? null : followUp(String(r.text), label, r.quote as string | null),
       };
     });
     const reported = row.reply !== null || items.some((i) => i.source !== null) || row.finished_at !== null;

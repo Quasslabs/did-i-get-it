@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { proofs } from "../lib/labels.ts";
+import { hasProof } from "../lib/labels.ts";
 import type { Item, State } from "../lib/service.ts";
-import { gapMessage, MEANING } from "../lib/words.ts";
+import { gapMessage, MEANING, UNSURE } from "../lib/words.ts";
 import { Box, Legend, type Mark } from "./parts.tsx";
 
 type Kind = "yours" | "shared" | "sample";
@@ -56,11 +56,8 @@ function WithLinks({ text }: { text: string }) {
 // An AI's reply is full of stars and back ticks. They mean nothing to most readers.
 const tidy = (text: string) => text.replace(/\*\*|`/g, "");
 
-// "Gave you nothing to look at" would be untrue above a quote that holds a link.
 const meaning = (item: Item, mark: Mark) =>
-  mark === "Only claimed" && item.quote && proofs(item.quote).length > 0
-    ? "They said it is done. We could not tell whether the link, file or test they gave belongs to this."
-    : MEANING[mark];
+  mark === "Only claimed" && hasProof(item.quote) ? UNSURE : MEANING[mark];
 
 const linksIn = (text: string | null) => new Set((text?.match(LINK) ?? []).map((l) => l.replace(/[.,;:!?]+$/, "")));
 
