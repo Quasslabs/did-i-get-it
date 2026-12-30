@@ -86,7 +86,8 @@ Rules:
 - howToCheck: one simple thing a person with no technical skills can do to see for themselves, in one short sentence. No links.`;
 
 const MATCH_PROMPT = `For each numbered item, find what the reply says about that exact item.
-- saysDone: true if the reply says this item is done, false if it says it is not done, only partly done or planned for later, null if the reply does not mention it.
+- saysDone: true if the reply says this whole item is done as it was asked. false if it is not done, only partly done, planned for later, waiting for something or someone, only offered or asked about, or done in a different way than asked, such as another price, number, date or kind. null if the reply does not mention it.
+- When the reply calls an item done but also gives an exception to it, saysDone is false.
 - claimQuote: the passage about this item, copied exactly, or null.
 - evidenceQuote: the passage about this item that holds a link, a file name or a test result, copied exactly and including that link, file name or result, or null.
 - Never use a passage that is about a different item.

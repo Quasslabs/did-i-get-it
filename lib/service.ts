@@ -330,7 +330,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       const verdicts = items.map(
         (item, i) =>
           (byItem.get(i + 1) ?? [undefined])
-            .map((f) => judge(item.text, f, prepared))
+            .map((f) => judge(item.text, f, prepared, items.map((i) => i.text)))
             .sort((a, b) => order.indexOf(b.label) - order.indexOf(a.label))[0],
       );
 

@@ -3,7 +3,7 @@ import type { Label } from "./labels.ts";
 export const MEANING: Record<Label | "You checked it", string> = {
   Shown: "They gave you something to look at. That does not mean it is right.",
   "Only claimed": "They said it is done and gave you nothing to look at.",
-  "Not finished": "They told you this is not done, or only partly done.",
+  "Not finished": "Their own words say it is not done, only partly done, or not done the way you asked.",
   "Not mentioned": "You asked for it and they said nothing about it.",
   "You checked it": "You looked at it yourself.",
 };

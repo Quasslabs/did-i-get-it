@@ -22,7 +22,7 @@ const MAX_QUOTE = 2_000;
 const MAX_LINKS = 20;
 const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
-const FILE = /\b[\w-]{1,80}\.(?:png|jpe?g|gif|webp|pdf|mp4|mov|docx?|xlsx?|csv)\b/gi;
+const FILE = /\b[\w-]{1,80}\.(?:png|jpe?g|gif|webp|heic|svg|pdf|mp[34]|mov|docx?|xlsx?|pptx?|csv|txt|md|zip)\b/gi;
 const LINK = /https?:\/\/[^\s<>"')\]|\u2013\u2014\u2022\u2026\u2192\u3002]+/gi;
 const TESTS =
   /(?:\b(\d+)\s*(?:\/|(?:out\s+)?of(?:\s+the)?)\s*)?\b(\d+)\s+(?:(?:[a-z-]+\s+){0,2}(?:tests?|checks?)\s+)?(?:are\s+|have\s+)?pass(?:ed|ing)?\b/gi;
@@ -153,7 +153,7 @@ export function proofs(text: string): Proof[] {
 }
 
 const SMALL_WORDS = new Set(
-  "a an and are as at be been but by can could do does for from get had has have i if in into is it its make me my new of on or our please so that the their them then there they this to too up us want was we were when where which with would you your should must need needs able add added put set let sure page site website app".split(" "),
+  "a an and are as at be been but by can could do does for from get had has have i if in into is it its make me my new of on or our please so that the their them then there they this to too up us want was we were when where which with would you your should must need needs able add added put set let sure page site website app create write give provide include keep not no all any each every one than least under over about his her he she him who".split(" "),
 );
 
 function stem(word: string): string {
@@ -202,28 +202,57 @@ export function usesWordsFrom(item: string, request: string): boolean {
 // on either side, the link is credited to neither. Some honest replies drop to "Only claimed"
 // because of this, which is the safe side.
 const SEPARATOR =
-  /[\n\t.!?;,|&(+*\u2013\u2014\u2022\u2026\u3002]|\s\/\s|\s-\s|[-=]>|\u2192|\s\d+[.)]\s|\p{Extended_Pictographic}|\b(?:and|but|while|plus|also|then|so|as well as)\b/iu;
+  /\.(?!\d)|,(?!\d)|[\n\t!?;|&(+*\u2013\u2014\u2022\u2026\u3002]|\s\/\s|\s-\s|[-=]>|\u2192|\s\d+[.)]\s|\p{Extended_Pictographic}|\b(?:and|but|while|plus|also|then|so|as well as)\b/iu;
 const POINTING = new Set(
   "see look here link demo preview view check screenshot photo picture example live done ready".split(" ").map(stem),
 );
+// Words for the paper that proves something. "The cake is ordered, receipt in cake.pdf" is about
+// the cake, so these are skipped on the way back to what the sentence is about. Only when the
+// file or link names the thing too: "The logo is fixed, file attached: invoice.pdf" proves nothing.
+const PAPERS = new Set(
+  "receipt letter statement contract signed certificate confirmation report checklist ticket invoice bill notice proof copy document file result log build sheet job order booking reference number attached enclosed itemized itemised think love adore hope read open download"
+    .split(" ")
+    .map(stem),
+);
 const NEAR = 400;
 
-function wordsFor(text: string, from: number, to: number): string {
+const says = (piece: string, skip: Set<string>) => [...contentWords(piece)].some((w) => !skip.has(w));
+
+// "Map and parking | DONE | LINK". The first cell says what the row is about, as long as the
+// cells between it and the link only give a status.
+function rowTitle(text: string, from: number): string | null {
+  const cells = text.slice(text.lastIndexOf("\n", from - 1) + 1, from).replace(/^\s*\|/, "").split("|");
+  if (cells.length < 3 || cells.slice(1, -1).some((c) => says(c, POINTING))) return null;
+  return cells[0];
+}
+
+const sameStart = (a: string, b: string) => a === b || (a.length > 5 && b.length > 5 && a.slice(0, 6) === b.slice(0, 6));
+
+// `own` holds the item's words, `others` the words of everything else on the list. A paper
+// somebody asked for by itself is never skipped.
+function wordsFor(text: string, from: number, to: number, own: Set<string>, others: Set<string>): string {
   const proof = text.slice(from, to);
-  const useful = (piece: string) => [...contentWords(piece)].some((w) => !POINTING.has(w));
+  const title = rowTitle(text, from);
+  if (title) return `${title} ${proof}`;
+  const named = [...contentWords(proof)].some((w) => !PAPERS.has(w) && [...own].some((o) => sameStart(o, w)));
+  const skip = new Set([...POINTING, ...(named ? [...PAPERS].filter((w) => !others.has(w)) : [])]);
+  const useful = (piece: string) => says(piece, skip);
   const before = text.slice(Math.max(0, from - NEAR), from).replace(LINK, "|").split(SEPARATOR).reverse();
   if (useful(before[0])) return `${before[0]} ${proof}`;
   const rest = text.slice(to, to + NEAR).replace(/^["')\]]+/, "");
   const after = rest.split(SEPARATOR)[0];
   if (useful(after)) return `${proof} ${after}`;
   const labelled = rest.replace(/^\s*(?:[-\u2013\u2014]\s|\()/, "").split(SEPARATOR)[0];
-  const earlier = before.find(useful);
+  const last = before.findIndex(useful);
+  const earlier = last === -1 ? undefined : before.slice(0, last + 1).reverse().join(" ");
   if (useful(labelled)) return earlier ? proof : `${proof} ${labelled}`;
   return `${earlier ?? ""} ${proof}`;
 }
 
-export function judge(item: string, finding: Finding | undefined, from: string | Prepared): Verdict {
+export function judge(item: string, finding: Finding | undefined, from: string | Prepared, list: string[] = []): Verdict {
   const prepared = typeof from === "string" ? prepare(from) : from;
+  const own = contentWords(item);
+  const others = new Set(list.flatMap((other) => [...contentWords(other)]).filter((w) => !own.has(w)));
   const evidence = passageFor(finding?.evidenceQuote, prepared);
   const claim = passageFor(finding?.claimQuote, prepared);
 
@@ -239,7 +268,7 @@ export function judge(item: string, finding: Finding | undefined, from: string |
       const near = part.proofs
         .filter((p) => p.from < passage.to && p.to > passage.from)
         .slice(0, MAX_LINKS)
-        .map((p) => wordsFor(text, p.from + shift, p.to + shift));
+        .map((p) => wordsFor(text, p.from + shift, p.to + shift, own, others));
       if (near.some((words) => isAbout(item, words))) return { label: "Shown", quote: context };
     }
   }
@@ -247,10 +276,10 @@ export function judge(item: string, finding: Finding | undefined, from: string |
   const said = [claim, evidence].find((p) => p && !(BLANKET.test(p.context) && !sharesAWord(item, p.context)));
   if (!said) return { label: "Not mentioned", quote: null };
   if (said.parts.some((part) => part.testsMissing)) return { label: "Not finished", quote: said.context };
-  // Both the model and the words must say so, because this label speaks for the other person.
-  if (finding?.saysDone === false && UNFINISHED.test(said.context)) {
-    return { label: "Not finished", quote: said.context };
-  }
+  // The model's word is enough here. People say "not done" in too many ways for a list of words:
+  // "ready once you approve", "it comes to $4,350". Calling that "Only claimed" would put a
+  // promise in their mouth that they never made.
+  if (finding?.saysDone === false) return { label: "Not finished", quote: said.context };
   return { label: "Only claimed", quote: said.context };
 }
 

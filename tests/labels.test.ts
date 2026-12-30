@@ -96,11 +96,46 @@ test("unusable links are not Shown", () => {
   }
 });
 
-test("Not finished needs both the model and the words to say so", () => {
+test("Not finished when the model says so, in whatever words the reply uses", () => {
   const reply = "The contact form is not done yet.";
   assert.equal(see(FORM, reply, null, reply, false).label, "Not finished");
   assert.equal(see(FORM, reply, null, reply, true).label, "Only claimed");
-  assert.equal(see(FORM, "The contact form is done.", null, "The contact form is done.", false).label, "Only claimed");
+  // Both are ways to say no without the word "not". Calling them claimed would be untrue.
+  for (const [item, said] of [
+    ["Keep the total under $4,000", "It comes to $4,350, which is a very fair price."],
+    ["Provide the source files as SVG", "SVG source files are released after the final payment."],
+  ]) {
+    assert.equal(see(item, said, null, said, false).label, "Not finished", said);
+  }
+});
+
+test("a receipt or certificate that names the thing counts for it", () => {
+  for (const [item, reply] of [
+    ["Order the wooden cake topper", "The wooden cake topper is ordered, receipt attached as topper-receipt.pdf."],
+    ["Book the string trio for the ceremony", "The trio is booked and the signed contract is in trio-contract.pdf."],
+    ["Service the boiler", "The boiler has had its yearly service, certificate in boiler-certificate.pdf."],
+    ["Cancel the dentist appointment", "Dentist: cancelled, confirmation at https://book.example.org/cancel/8841"],
+  ]) {
+    assert.equal(see(item, reply, reply, reply).label, "Shown", reply);
+  }
+});
+
+test("a paper that names nothing, or was asked for by itself, is not lent to another item", () => {
+  const see2 = (item: string, reply: string, list: string[]) =>
+    judge(item, { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, list).label;
+  const list = ["Fix the logo", "Send me the insurance certificate", "Order the cake"];
+  assert.equal(see2(list[0], "The logo is fixed, receipt attached: receipt-0931.pdf.", list), "Only claimed");
+  assert.equal(see2(list[0], "The logo is fixed and the insurance certificate is in insurance-certificate.pdf.", list), "Only claimed");
+  assert.equal(see2(list[1], "The logo is fixed and the insurance certificate is in insurance-certificate.pdf.", list), "Shown");
+  assert.equal(see2(list[0], "The logo is fixed, the cake receipt is cake-receipt.pdf.", list), "Only claimed");
+  assert.equal(see2(list[2], "The logo is fixed, the cake receipt is cake-receipt.pdf.", list), "Only claimed");
+});
+
+test("a table row belongs to its first cell, unless another cell names something else", () => {
+  const table = "ITEM | STATUS | NOTES\nMap and parking | DONE | https://example.com/find-us\nBlog posts | DONE | all 41 moved, https://example.com/news";
+  assert.equal(see("Create a page with a map and parking directions", table, "https://example.com/find-us").label, "Shown");
+  assert.equal(see("Move the old blog posts", table, "https://example.com/news").label, "Shown");
+  assert.equal(see("Create a page with a map and parking directions", table, "https://example.com/news").label, "Only claimed");
 });
 
 test("an AI's own report follows the same rules", () => {
