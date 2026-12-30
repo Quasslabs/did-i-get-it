@@ -29,6 +29,6 @@ The other sets were used to find and fix problems, so they flatter the new code.
 
 ## What is still wrong
 
-- **Real proof is often not credited.** The key of set E has 38 items with proof, and the app marked 21 of them "Shown". The other 17 became "Only claimed". Usually the page then says that it is not clear what the link or file shows. That is the price of never saying "Shown" by mistake.
+- **Real proof is often not credited.** The key of set E has 38 items with proof, and the app marked 21 of them "Shown". The other 17 became "Only claimed". Usually the page then says that it is not clear what the link or file shows. The rules are strict on purpose, because a wrong "Shown" is worse than a missed one.
 - One called an unfinished item "Only claimed".
 - Every conversation here was written by an AI. Real ones are messier, and nobody has measured those yet.
