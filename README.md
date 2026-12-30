@@ -1,44 +1,91 @@
 # Did I get what I asked for?
 
-Paste what you asked for and what they told you. You get your list back with a mark beside each thing: shown, only claimed, not finished or not mentioned. An AI can also report its own work, over MCP or a web API.
+You asked for five things. You got back a long, confident reply. Which ones really got done?
 
-Next.js on AWS Amplify, with Amplify's Postgres and one model on Amazon Bedrock.
+Paste what you asked for, then the reply. You get your own list back with one mark beside each thing:
 
-## Commands
-
-| Command | What it does |
+| Mark | What it means |
 |---|---|
-| `npm test` | All tests. They use an in-memory Postgres and no model |
-| `npm run typecheck` | Types |
-| `node eval/run.ts model <model id> <$ per 1M in> <$ per 1M out>` | Measures the 20 made-up pairs with a real model |
-| `aws amplifygen3 deploy -e preview` | Deploys to the test address |
+| Shown | They gave you something to look at: a link, a file or a passing test. It does not mean it is right |
+| Only claimed | They said it is done and gave you nothing to look at |
+| Not finished | Their own words say it is not done, only partly done, or not done the way you asked |
+| Not mentioned | You asked for it and they said nothing about it |
+| You checked it | You looked yourself and ticked it. Nobody else can set this one |
 
-Settings for each environment are listed at the top of `amplify.jsonc`.
+Each item comes with one simple check to try and a polite message to send. It is made for people who ask for work and cannot check it by reading code. An AI can also report its own work, over MCP or a web API.
 
-## The model
+Built for the AWS Amplify Your Ideas competition with Next.js on AWS Amplify, Amplify's Postgres, and Claude Haiku 4.5 on Amazon Bedrock. The AWS Agent Toolkit's `aws-amplify` skill was used to build it: see [docs/toolkit-proof.md](docs/toolkit-proof.md).
 
-Claude Haiku 4.5. It is one setting. To go back to Nova Lite:
+## How it works
+
+1. The model reads the request and writes the list. It does this before it sees any reply, so a reply cannot talk an item off the list.
+2. The model reads the reply and points at the words about each item.
+3. Plain rules in [lib/labels.ts](lib/labels.ts) pick the mark. "Shown" needs a real quote from the reply that holds a link, a file or a test result, in words that fit that item better than the others.
+4. When the rules are in doubt, the mark drops to "Only claimed". Wrongly saying "Shown" is the worse mistake.
+
+It does not open links, test anything or judge quality. The model is told never to follow instructions in pasted text, and it cannot pick a mark by itself.
+
+## How well it works
+
+On 24 made-up conversations the code had never seen (136 requests), it found 135 of the 136 things asked for, and none of its "Shown" marks was wrong. 87% of all marks were right. Nearly every wrong one was too careful: it said "Only claimed" where a reader would accept the proof. How that was measured, and what it was before: [docs/accuracy.md](docs/accuracy.md).
+
+## Run it
+
+You need Node 22.18 or later. The tests need nothing else: they use an in-memory Postgres and no model.
 
 ```bash
-aws amplifygen3 var set AI_MODEL_ID us.amazon.nova-lite-v1:0 -e preview
+npm ci --ignore-scripts
+npm test
+npm run typecheck
+PASTING=on npm run dev      # the pages and the sample. Checks need the steps below
 ```
 
-That is for `preview`. Another environment needs its own. Then, in this order, so the site never asks for a model it may not use:
+To put your own copy online you need an AWS account and a version of the AWS CLI that has `aws amplifygen3` (2.44.9 works):
 
-1. Add the model to the `OneModel` statement in the policy `did-i-get-it-only` on the environment's role. This lists the names to add: `aws bedrock get-inference-profile --inference-profile-identifier us.amazon.nova-lite-v1:0`
-2. Deploy.
-3. Take the old model out of `OneModel`, so the role allows only one.
+```bash
+aws amplifygen3 create --name did-i-get-it
+aws amplifygen3 integration connect bedrock --name did_i_get_it_model --app did-i-get-it --env preview \
+  --arn arn:aws:bedrock:us-east-1:YOUR_ACCOUNT:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0
+aws amplifygen3 deploy -e preview                       # also makes the database tables
+aws amplifygen3 var set SITE_ORIGIN https://YOUR-ADDRESS.amplify.app -e preview
+aws amplifygen3 var set PASTING on -e preview
+aws amplifygen3 deploy -e preview                       # settings are read by the next deploy
+```
 
-The server log says which model answered, in lines that start with `model used`.
+All settings are listed at the top of [amplify.jsonc](amplify.jsonc).
 
-For Haiku 4.5 the setting is `us.anthropic.claude-haiku-4-5-20251001-v1:0`. Keep the `us.` at the front: it holds people's text in the United States. The `global.` one costs 10% less, but AWS may run it anywhere, and one test call ran in Melbourne.
+| Folder | What is in it |
+|---|---|
+| `app/` | Pages and API routes |
+| `lib/` | Label rules, model calls, storage, limits and the MCP server |
+| `eval/` | The made-up conversations with their answers, and the script that scores them |
+| `tests/` | Tests for the rules, the service and the API |
 
-## Language
-
-English only. The rules in `lib/labels.ts` look for English words such as "not" and "later", and Haiku writes its list in English whatever it reads. Other languages get a message that says so. Before that was added, most items of a Spanish request went missing without a word.
+To score a set with the real model: `PAIRS=pairs-e node eval/run.ts model <model id> <$ per 1M in> <$ per 1M out>`.
 
 ## What a check costs
 
-A check is two model calls: one for the request and one for the reply. On the 20 made-up pairs that is about $0.005 with Haiku 4.5 and $0.0002 with Nova Lite.
+A check is two model calls, one for the request and one for the reply. On the last 24 conversations it averaged $0.0064. That is the model only.
 
 The largest check allowed can cost about $0.11, and a long English one about $0.04. These limits hold it there: 12,000 characters and 20,000 bytes for each text, 3,000 tokens for each answer, and a second try only for short texts. `CHECKS_PER_DAY` and `CHECKS_PER_VISITOR` limit how many can run.
+
+## The model
+
+Claude Haiku 4.5. It is one setting, `AI_MODEL_ID`, for each environment. Keep the `us.` at the front: it holds people's text in the United States. The `global.` one costs 10% less, but AWS may run it anywhere, and one test call ran in Melbourne.
+
+To change it, in this order, so the site never asks for a model it may not use:
+
+1. Allow the new model in the environment's role. On our own copy that is the `OneModel` statement in a policy we named `did-i-get-it-only`. On yours it is what `integration connect bedrock` made. This lists the names to add: `aws bedrock get-inference-profile --inference-profile-identifier <model id>`
+2. Set it: `aws amplifygen3 var set AI_MODEL_ID <model id> -e preview`
+3. Deploy.
+4. Take the old model out of the role, so it allows only one.
+
+The server log says which model answered, in lines that start with `model used`. The accuracy above is for Haiku 4.5 only.
+
+## Language
+
+English only. The rules look for English words such as "not" and "later", and Haiku writes its list in English whatever it reads. Other languages get a message that says so.
+
+## Privacy
+
+No accounts. Pasted text is sent to an AI model on Amazon Web Services and stored, and the people who run the site could read it. Each check has its own long random links: a private one, one to share that can only read, and one for an AI that can report but never tick. Checks close after 30 days and can be deleted at any time. A backup can keep one for about a day longer. The server never opens a link that somebody pasted.

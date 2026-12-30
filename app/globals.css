@@ -51,7 +51,7 @@ a:hover { text-decoration-thickness: 2px; }
 .top nav { display: flex; gap: var(--s3); }
 
 .big {
-  font-size: clamp(2.6rem, 8.6vw, 6rem);
+  font-size: clamp(2.5rem, 5.7vw, 5rem);
   font-stretch: 70%;
   font-weight: 800;
   line-height: 0.92;
@@ -59,8 +59,27 @@ a:hover { text-decoration-thickness: 2px; }
   text-wrap: balance;
 }
 
-.hero { display: grid; gap: var(--s4); padding: var(--s3) 0 var(--s5); }
-.hero .lead { font-size: 1.3rem; line-height: 1.4; max-width: 34ch; margin-top: var(--s2); }
+.hero { display: grid; gap: var(--s3); padding: var(--s1) 0 var(--s4); }
+.hero .lead { font-size: 1.15rem; line-height: 1.4; max-width: 44ch; margin-top: var(--s2); }
+
+/* The example on the first screen: one boast, five marks. */
+.example h2 { font-size: inherit; line-height: inherit; }
+.boast { font-size: 1.3rem; font-weight: 700; font-stretch: 82%; line-height: 1.2; margin: var(--s2) 0 var(--s1); }
+.short { list-style: none; padding: 0; margin-bottom: var(--s2); }
+.short li {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+  gap: 0 0.75rem;
+  align-items: center;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--rule-soft);
+  line-height: 1.25;
+}
+.short .box { width: 1.75rem; height: 1.75rem; }
+.short strong { text-align: right; font-stretch: 82%; }
+.step { font-weight: 700; color: var(--text-soft); }
+form.reply { margin-bottom: var(--s4); }
+.slip + form.reply { margin: var(--s4) 0 0; }
 
 /* The slip itself: square corners, and a torn-off edge along the bottom. */
 .slip {
@@ -101,7 +120,7 @@ textarea {
 textarea::placeholder { color: #5b6880; opacity: 1; }
 
 .notice { margin: var(--s2) 0; padding-left: var(--s2); border-left: 6px solid var(--pen); max-width: 62ch; }
-.notice p + p { margin-top: var(--s1); }
+.notice details { margin-top: 0.25rem; }
 
 button, .button {
   display: inline-flex;
@@ -126,6 +145,7 @@ button.danger { color: var(--alert); border-color: var(--alert); }
 
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); }
 .error { color: var(--alert); font-weight: 650; }
+.status { margin-bottom: var(--s2); }
 .status:empty { display: none; }
 
 .update { font-size: clamp(1.5rem, 4.6vw, 2.3rem); font-stretch: 82%; font-weight: 700; line-height: 1.15; margin: var(--s2) 0; max-width: 26ch; }
@@ -139,7 +159,7 @@ button.danger { color: var(--alert); border-color: var(--alert); }
   padding: var(--s3) 0;
   border-bottom: 1px solid var(--rule-soft);
 }
-.item h3 { font-size: 1.15rem; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.item h2 { font-size: 1.15rem; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
 .item .label { font-weight: 700; }
 .item .body > * + * { margin-top: var(--s1); }
 
@@ -171,7 +191,8 @@ details[open] > summary { margin-bottom: var(--s1); }
 .key { display: block; padding: 0.6rem; background: var(--bg-deep); overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 0.9rem; white-space: pre-wrap; }
 
 ul.legend { display: grid; gap: var(--s2); padding: 0; list-style: none; }
-.marks { display: grid; gap: var(--s2); max-width: 30rem; }
+.marks { display: grid; gap: var(--s2); padding-bottom: var(--s5); }
+#result:focus { outline: none; }
 .legend li { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); gap: var(--s2); align-items: start; }
 .legend .box { width: 2.25rem; height: 2.25rem; }
 
@@ -184,7 +205,9 @@ ul.legend { display: grid; gap: var(--s2); padding: 0; list-style: none; }
 
 @media (min-width: 60rem) {
   .hero { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-template-rows: auto 1fr; column-gap: var(--s5); }
-  .hero > .slip { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
+  .hero > form.slip, .hero > div.slip { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
+  .hero > .example { align-self: start; padding-inline: var(--s3); }
+  .marks .legend { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); }
   .slip { padding-inline: var(--s4); }
   .sheet { grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); column-gap: var(--s5); }
 }

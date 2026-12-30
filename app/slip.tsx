@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { hasProof, LINK_END } from "../lib/labels.ts";
 import type { Item, State } from "../lib/service.ts";
-import { gapMessage, MEANING } from "../lib/words.ts";
+import { gapMessage, MEANING, UNSURE } from "../lib/words.ts";
 import { Box, Legend, type Mark } from "./parts.tsx";
 
 type Kind = "yours" | "shared" | "sample";
@@ -35,7 +36,7 @@ function WithLinks({ text }: { text: string }) {
   const parts: React.ReactNode[] = [];
   let at = 0;
   for (const m of text.matchAll(LINK)) {
-    const url = m[0].replace(/[.,;:!?]+$/, "");
+    const url = m[0].replace(LINK_END, "");
     parts.push(
       text.slice(at, m.index),
       <a key={m.index} href={url} target="_blank" rel="noopener noreferrer nofollow">
@@ -52,7 +53,13 @@ function WithLinks({ text }: { text: string }) {
   );
 }
 
-const linksIn = (text: string | null) => new Set((text?.match(LINK) ?? []).map((l) => l.replace(/[.,;:!?]+$/, "")));
+// An AI's reply is full of stars and back ticks. They mean nothing to most readers.
+const tidy = (text: string) => text.replace(/\*\*|`/g, "");
+
+const meaning = (item: Item, mark: Mark) =>
+  mark === "Only claimed" && hasProof(item.quote) ? UNSURE : MEANING[mark];
+
+const linksIn = (text: string | null) => new Set((text?.match(LINK) ?? []).map((l) => l.replace(LINK_END, "")));
 
 export function Slip({
   state,
@@ -76,14 +83,23 @@ export function Slip({
       <p className="copyname">
         <span>{NAMES[kind]}</span>
         <span>
-          {new Date(state.createdAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })}
+          {new Date(state.createdAt).toLocaleDateString("en-US", {
+            month: "long",
+            day: "numeric",
+            year: "numeric",
+            // Only the sample is drawn on the server, where the reader's own time is not known.
+            timeZone: kind === "sample" ? "UTC" : undefined,
+          })}
         </span>
       </p>
-      <h1 className="update">{state.update}</h1>
-      <div className="row">
-        <CopyButton text={state.update}>Copy this update</CopyButton>
-        {reported && message && <CopyButton text={message}>Copy one message about every gap</CopyButton>}
-      </div>
+      <h1 className="update" id="result" tabIndex={-1}>
+        {state.update}
+      </h1>
+      {reported && message && (
+        <div className="row">
+          <CopyButton text={message}>Copy a message about the rest</CopyButton>
+        </div>
+      )}
       {reported && onTick && (
         <p className="hint" style={{ marginTop: "1rem" }}>
           When you have looked at something yourself, tick its box.
@@ -114,18 +130,18 @@ export function Slip({
                 </span>
               )}
               <div className="body">
-                <h3>{item.text}</h3>
+                <h2>{item.text}</h2>
                 {(reported || item.checked) && (
                   <p>
                     <span className="label">{item.checked && kind !== "yours" ? "Ticked by hand" : mark}.</span>{" "}
                     {item.checked && kind !== "yours"
                       ? "Whoever holds the private link to this check ticked this one."
-                      : MEANING[mark]}
+                      : meaning(item, mark)}
                   </p>
                 )}
                 {item.quote && (
                   <blockquote className={item.quote.length > 400 ? "long" : undefined} tabIndex={item.quote.length > 400 ? 0 : undefined}>
-                    <WithLinks text={item.quote} />
+                    <WithLinks text={tidy(item.quote)} />
                   </blockquote>
                 )}
                 {item.note && <p>Their note: {item.note}</p>}
@@ -147,6 +163,9 @@ export function Slip({
           );
         })}
       </ol>
+      <div className="row" style={{ marginTop: "1.5rem" }}>
+        <CopyButton text={state.update}>Copy the summary line</CopyButton>
+      </div>
     </article>
   );
 }

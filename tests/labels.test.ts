@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sample } from "../lib/sample.ts";
-import { gapMessage } from "../lib/words.ts";
-import { isAbout, judge, judgeReport, passageFor, prepare } from "../lib/labels.ts";
+import { followUp, gapMessage } from "../lib/words.ts";
+import { hasProof, isAbout, judge, judgeReport, passageFor, prepare } from "../lib/labels.ts";
 
 const see = (item: string, reply: string, evidenceQuote: string | null, claimQuote: string | null = null, saysDone = true) =>
   judge(item, { id: 1, saysDone, claimQuote, evidenceQuote }, reply);
@@ -96,11 +96,170 @@ test("unusable links are not Shown", () => {
   }
 });
 
-test("Not finished needs both the model and the words to say so", () => {
+test("Not finished when the model says so, in whatever words the reply uses", () => {
   const reply = "The contact form is not done yet.";
   assert.equal(see(FORM, reply, null, reply, false).label, "Not finished");
   assert.equal(see(FORM, reply, null, reply, true).label, "Only claimed");
-  assert.equal(see(FORM, "The contact form is done.", null, "The contact form is done.", false).label, "Only claimed");
+  // Both are ways to say no without the word "not". Calling them claimed would be untrue.
+  for (const [item, said] of [
+    ["Keep the total under $4,000", "It comes to $4,350, which is a very fair price."],
+    ["Provide the source files as SVG", "SVG source files are released after the final payment."],
+  ]) {
+    assert.equal(see(item, said, null, said, false).label, "Not finished", said);
+  }
+});
+
+test("a receipt or certificate that names the thing counts for it", () => {
+  for (const [item, reply] of [
+    ["Order the wooden cake topper", "The wooden cake topper is ordered, receipt attached as topper-receipt.pdf."],
+    ["Book the string trio for the ceremony", "The trio is booked and the signed contract is in trio-contract.pdf."],
+    ["Service the boiler", "The boiler has had its yearly service, certificate in boiler-certificate.pdf."],
+    ["Cancel the dentist appointment", "Dentist: cancelled, confirmation at https://book.example.org/cancel/8841"],
+  ]) {
+    assert.equal(see(item, reply, reply, reply).label, "Shown", reply);
+  }
+});
+
+test("a paper that names nothing, or was asked for by itself, is not lent to another item", () => {
+  const see2 = (item: string, reply: string, list: string[]) =>
+    judge(item, { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, list).label;
+  const list = ["Fix the logo", "Send me the insurance certificate", "Order the cake"];
+  assert.equal(see2(list[0], "The logo is fixed, receipt attached: receipt-0931.pdf.", list), "Only claimed");
+  assert.equal(see2(list[0], "The logo is fixed and the insurance certificate is in insurance-certificate.pdf.", list), "Only claimed");
+  assert.equal(see2(list[1], "The logo is fixed and the insurance certificate is in insurance-certificate.pdf.", list), "Shown");
+  assert.equal(see2(list[0], "The logo is fixed, the cake receipt is cake-receipt.pdf.", list), "Only claimed");
+  assert.equal(see2(list[2], "The logo is fixed, the cake receipt is cake-receipt.pdf.", list), "Shown");
+});
+
+test("bold text and back ticks in an AI's reply do not hide what it says", () => {
+  const reply = "All set!\n\n**Dark mode:** works everywhere apart from `Settings`.\n**Contact form:** live at https://example.com/contact.";
+  const said = "Dark mode: works everywhere apart from Settings.";
+  assert.deepEqual(see("Add dark mode", reply, null, said, false), {
+    label: "Not finished",
+    quote: "**Dark mode:** works everywhere apart from `Settings`.",
+  });
+  assert.equal(see(FORM, reply, "Contact form: live at https://example.com/contact").label, "Shown");
+});
+
+test("one shared word is enough only when nothing else on the list has it", () => {
+  const prescription = "Your prescription is attached: prescription-may.pdf";
+  const got = (item: string, reply: string, list: string[]) =>
+    judge(item, { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, list).label;
+  const mine = "Email me my prescription";
+  assert.equal(got(mine, prescription, [mine, "Book an eye test for Lena"]), "Shown");
+  assert.equal(got(mine, prescription, [mine, "Explain the prescription to me"]), "Only claimed");
+  const sketch = "Here is the sketch: cake-sketch.jpg.";
+  assert.equal(got("Send a sketch first", sketch, ["Send a sketch first", "Bake a two tier cake"]), "Shown");
+  assert.equal(got("Bake a two tier cake", sketch, ["Send a sketch first", "Bake a two tier cake"]), "Only claimed");
+  const easy = "Make prices easy for Dana to change without help";
+  assert.equal(got(easy, "The price list is a proper page: https://example.com/prices.", [easy, "Fix the map"]), "Only claimed");
+});
+
+test("a link that names the item reaches back over words about nothing else on the list", () => {
+  const list = ["Make an online booking page", "Move the price list to its own page"];
+  const got = (item: string, reply: string) =>
+    judge(item, { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, list).label;
+  const both = "The booking page is live and the price list has moved to https://example.com/prices.";
+  assert.equal(got(list[0], "The online booking page is live and people can pick a day: https://example.com/book."), "Shown");
+  assert.equal(got(list[0], both), "Only claimed");
+  assert.equal(got(list[0], "The booking page is live and the price list has moved: https://example.com/book-prices"), "Only claimed");
+});
+
+test("one proof after two items in a sentence proves only the item it names, or neither", () => {
+  const list = ["Book a minibus for the match", "Register the two juniors", "Restore the shop site from the backup", "Change every admin password"];
+  const got = (n: number, reply: string) =>
+    judge(list[n], { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, list).label;
+  const bus = "The minibus is booked and the two juniors are registered, minibus-confirmation.pdf.";
+  assert.equal(got(0, bus), "Shown");
+  assert.equal(got(1, bus), "Only claimed");
+  const site = "The shop site is restored from the backup and every admin password has been changed: https://www.example.net/.";
+  assert.equal(got(2, site), "Only claimed");
+  assert.equal(got(3, site), "Only claimed");
+  // Said in so many words, the link belongs to the thing it is "at".
+  assert.equal(got(2, "Every admin password is changed and the shop site is restored at https://www.example.net/."), "Shown");
+});
+
+test("a claim that came with something to look at is not asked for a link as if there was none", () => {
+  const quote = "All sorted, see https://example.com/x7Yq2";
+  assert.match(followUp("Fix the menu", "Only claimed", quote) ?? "", /could not tell which part of what you sent shows it/);
+  assert.match(followUp("Fix the menu", "Only claimed", "All sorted") ?? "", /send me a link or a picture/);
+  const message = gapMessage([
+    { text: "Fix the menu", label: "Only claimed", quote },
+    { text: "Paint the door", label: "Only claimed", quote: "Painted" },
+  ]) ?? "";
+  assert.match(message, /for each\?\n- Paint the door\n\nYou said these are done too[^\n]*\n- Fix the menu/);
+});
+
+test("review: a proof that fits another item better, or shows no work, is not Shown", () => {
+  const got = (item: string, other: string, reply: string) =>
+    judge(item, { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, [item, other]).label;
+  for (const [item, other, reply] of [
+    ["Repair the roof", "Send an itemised invoice", "The roof is repaired, itemised invoice attached: roof-invoice.pdf"],
+    ["Repair the roof", "Send the invoice", "The roof is repaired, invoice attached: roof-invoice.pdf"],
+    ["Renew my passport", "Send passport photos", "Your passport is renewed, photos attached: passport-photos.zip"],
+    ["Fix the phone menu", "Translate the menu into French", "Phone menu fixed, French version: https://example.com/menu-fr"],
+    ["Fix the garden gate", "Cut the hedge", "The garden gate is fixed, here is the old one: old-gate.jpg"],
+    ["Renew the business licence", "Pay the rent", "The business licence is renewed, business plan attached: business-plan.pdf"],
+    ["Reserve the Lisbon hotel near the beach", "Book flights", "The Lisbon hotel near the beach is reserved, map at https://maps.example.com/lisbon-beach"],
+    ["Add a contact form", "Fix the logo", "The contact form is done, modelled on https://competitor.example.com/contact-form."],
+    ["Fix the checkout bug", "Speed up search", "The checkout bug is fixed, 14 search tests passed"],
+    ["Walk the dog twice a day", "Buy dog food", "The dog was walked twice a day, receipt attached: dog-receipt.pdf"],
+    ["Repair the laptop screen", "Back up the laptop files", "The laptop screen is repaired, backup log: laptop-backup.txt"],
+    ["Fix the garden gate", "Cut the hedge", "The garden gate is fixed, before: garden-gate-before.jpg"],
+    ["Add a contact form", "Fix the logo", "I followed the guide at https://docs.example.com/contact-form to add the contact form."],
+    ["File the tax return", "Pay the bill", "The tax return is filed, instructions are at https://www.example.gov/tax-return"],
+  ]) {
+    assert.equal(got(item, other, reply), "Only claimed", reply);
+  }
+  assert.equal(got("Replace the sink tap", "Send photos when finished", "Tap is replaced, photo attached new-tap.jpg."), "Shown");
+  assert.equal(got("Make a page with a map", "Fix the logo", "The page with a map is up: https://example.com/map"), "Shown");
+});
+
+test("review: a link in the next sentence stays in the quote", () => {
+  const reply = "The contact form is done. You can see it here: https://example.com/x7Yq2.";
+  const { label, quote } = see(FORM, reply, "You can see it here: https://example.com/x7Yq2.", "The contact form is done.");
+  assert.equal(label, "Only claimed");
+  assert.ok(hasProof(quote));
+  for (const [item, claim, proof] of [
+    [FORM, "The contact form is done.", "Take a look at https://example.com/x7Yq2."],
+    ["Repair the roof", "The roof is repaired.", "I took some photos this morning: IMG-2041.jpg."],
+  ]) {
+    const got = judge(item, { id: 1, saysDone: true, claimQuote: claim, evidenceQuote: proof }, `${claim} ${proof}`, [item, "Order the cake"]);
+    assert.ok(hasProof(got.quote), proof);
+  }
+});
+
+test("review: long runs of signs and very long links stay quick", () => {
+  const item = "Fix the form";
+  const started = performance.now();
+  for (const end of ["!", ".", ".,"]) {
+    const reply = `The form is done https://a.co/${end.repeat(11_900 / end.length)}x`;
+    for (let i = 0; i < 60; i++) followUp(item, "Only claimed", reply);
+  }
+  const link = `The form is done https://a.co/${Array.from({ length: 2_900 }, (_, i) => i.toString(36)).join("-")}`;
+  const list = Array.from({ length: 60 }, (_, i) => `Fix the form number ${i} with blue doors, green walls and window ${i * 7}`);
+  const prepared = prepare(link);
+  for (const one of list) judge(one, { id: 1, saysDone: true, claimQuote: link.slice(0, 1_900), evidenceQuote: link.slice(0, 1_900) }, prepared, list);
+  assert.ok(performance.now() - started < 1_500, `${performance.now() - started} ms`);
+});
+
+test("review: a different price is not called unfinished work", () => {
+  const message = followUp("Keep the total under $4,000", "Not finished", "It comes to $4,350.") ?? "";
+  assert.doesNotMatch(message, /You said|left to do/);
+});
+
+test("asking for a draft does not make the draft unfinished", () => {
+  const item = "Upload the episode as a draft";
+  const got = (reply: string) => judge(item, { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, [item, "Cut the intro"]).label;
+  assert.equal(got("The episode is uploaded as a draft: https://example.net/drafts/ep31."), "Shown");
+  assert.equal(got("The episode will be uploaded as a draft: https://example.net/drafts/ep31."), "Only claimed");
+});
+
+test("a table row belongs to its first cell, unless another cell names something else", () => {
+  const table = "ITEM | STATUS | NOTES\nMap and parking | DONE | https://example.com/find-us\nBlog posts | DONE | all 41 moved, https://example.com/news";
+  assert.equal(see("Create a page with a map and parking directions", table, "https://example.com/find-us").label, "Shown");
+  assert.equal(see("Move the old blog posts", table, "https://example.com/news").label, "Shown");
+  assert.equal(see("Create a page with a map and parking directions", table, "https://example.com/news").label, "Only claimed");
 });
 
 test("an AI's own report follows the same rules", () => {
@@ -115,10 +274,10 @@ test("an AI's own report follows the same rules", () => {
 
 test("the sample shows every kind of label, and its gaps make one message", () => {
   assert.deepEqual(sample.items.map((i) => i.label), [
-    "Shown", "Shown", "Only claimed", "Not finished", "Shown", "Only claimed", "Not mentioned", "Not mentioned",
+    "Shown", "Not finished", "Only claimed", "Only claimed", "Not mentioned",
   ]);
   const message = gapMessage(sample.items.filter((i) => i.ask)) ?? "";
-  assert.equal(message.match(/^- /gm)?.length, 5);
+  assert.equal(message.match(/^- /gm)?.length, 4);
   assert.equal(gapMessage([]), null);
 });
 

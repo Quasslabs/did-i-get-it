@@ -1,25 +1,36 @@
-// Measures the 20 pairs.
+// Measures made-up pairs with known answers.
 //   node eval/run.ts model <model id> <dollars per 1M in> <dollars per 1M out>   calls Bedrock from here
 //   node eval/run.ts live <address>                                             uses the live website
-// Both print each pair, then the totals against the targets.
-import { judge } from "../lib/labels.ts";
-import { bedrockModel, type Usage } from "../lib/model.ts";
+//   node eval/run.ts replay <file>                                              judges saved answers again, no calls
+// Settings in front: PAIRS=pairs-b picks another set. SAVE=<file> keeps the model's answers.
+import { readFileSync, writeFileSync } from "node:fs";
+import { judge, type Finding } from "../lib/labels.ts";
+import { bedrockModel, type ListedItem, type Usage } from "../lib/model.ts";
 import type { State } from "../lib/service.ts";
-import { pairs, type Pair } from "./pairs.ts";
+import type { Pair } from "./pairs.ts";
 import { score, type Got } from "./score.ts";
 
 const [mode, target, priceIn, priceOut] = process.argv.slice(2);
+const { pairs } = (await import(`./${process.env.PAIRS ?? "pairs"}.ts`)) as { pairs: Pair[] };
 const usage: Usage = { inputTokens: 0, outputTokens: 0 };
 
+type Answer = { items: ListedItem[]; findings: Finding[] };
+const saved: Record<string, Answer> = mode === "replay" ? JSON.parse(readFileSync(target, "utf8")) : {};
+
 async function viaModel(pair: Pair): Promise<Got[]> {
-  const model = bedrockModel(undefined, target, usage);
-  const items = await model.listItems(pair.request);
-  const findings = await model.matchReply(items.map((i) => i.text), pair.reply);
+  if (mode === "model") {
+    const model = bedrockModel(undefined, target, usage);
+    const items = await model.listItems(pair.request);
+    const findings = await model.matchReply(items.map((i) => i.text), pair.reply);
+    saved[pair.name] = { items, findings };
+  }
+  if (!saved[pair.name]) throw new Error("No saved answer.");
+  const { items, findings } = saved[pair.name];
   const order = ["Not mentioned", "Only claimed", "Not finished", "Shown"];
   return items.map(({ text }, i) => {
     const mine = findings.filter((f) => f.id === i + 1);
     const verdict = (mine.length ? mine : [undefined])
-      .map((f) => judge(text, f, pair.reply))
+      .map((f) => judge(text, f, pair.reply, items.map((i) => i.text)))
       .sort((a, b) => order.indexOf(b.label) - order.indexOf(a.label))[0];
     return { text, ...verdict };
   });
@@ -45,9 +56,16 @@ async function viaLive(pair: Pair): Promise<Got[]> {
 }
 
 const totals = { expected: 0, found: 0, listed: 0, shown: 0, falseShown: 0, rightLabel: 0, invented: 0, failed: 0 };
+const running: Promise<Got[]>[] = [];
+for (const [i, pair] of pairs.entries()) {
+  // Four at a time. A failed one is reported when its turn comes.
+  if (i >= 4) await running[i - 4].catch(() => {});
+  running[i] = mode === "live" ? viaLive(pair) : viaModel(pair);
+  running[i].catch(() => {});
+}
 for (const [i, pair] of pairs.entries()) {
   try {
-    const got = await (mode === "live" ? viaLive(pair) : viaModel(pair));
+    const got = await running[i];
     const s = score(pair, got);
     totals.expected += s.expected;
     totals.found += s.found;
@@ -75,6 +93,7 @@ console.log(`Right label on found items: ${percent(totals.rightLabel, totals.fou
 console.log(`Items nobody asked for: ${totals.invented}`);
 console.log(`Listed ${totals.listed} items. Checks that failed: ${totals.failed}`);
 if (mode === "model") {
+  if (process.env.SAVE) writeFileSync(process.env.SAVE, JSON.stringify(saved, null, 1));
   const cost = (usage.inputTokens * Number(priceIn) + usage.outputTokens * Number(priceOut)) / 1e6;
   console.log(`Tokens ${usage.inputTokens} in, ${usage.outputTokens} out. Cost $${cost.toFixed(4)}, per check $${(cost / pairs.length).toFixed(5)}`);
 }

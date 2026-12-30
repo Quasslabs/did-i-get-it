@@ -3,7 +3,7 @@
 //   1. the passage really is in the reply
 //   2. it holds a link, a file or a passing test count, inside the words the model pointed at
 //   3. the sentence, and the heading above it, do not say the work is unfinished
-//   4. the sentence shares enough words with the item to be about that item
+//   4. the words around it are about that item, and not about another item on the list
 // When in doubt the label drops to "Only claimed". Wrongly saying "Shown" is the worse mistake.
 
 export type Label = "Shown" | "Only claimed" | "Not finished" | "Not mentioned";
@@ -22,8 +22,10 @@ const MAX_QUOTE = 2_000;
 const MAX_LINKS = 20;
 const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
-const FILE = /\b[\w-]{1,80}\.(?:png|jpe?g|gif|webp|pdf|mp4|mov|docx?|xlsx?|csv)\b/gi;
+const FILE = /\b[\w-]{1,80}\.(?:png|jpe?g|gif|webp|heic|svg|pdf|mp[34]|mov|docx?|xlsx?|pptx?|csv|txt|md|zip|srt|vtt|html?|json|py|ts|ics|rtf|odt|psd|wav|webm|m4a|epub)\b/gi;
 const LINK = /https?:\/\/[^\s<>"')\]|\u2013\u2014\u2022\u2026\u2192\u3002]+/gi;
+// Signs after a link that belong to the sentence. The look-behind keeps a long run of them quick.
+export const LINK_END = /(?<![.,;:!?])[.,;:!?]+$/;
 const TESTS =
   /(?:\b(\d+)\s*(?:\/|(?:out\s+)?of(?:\s+the)?)\s*)?\b(\d+)\s+(?:(?:[a-z-]+\s+){0,2}(?:tests?|checks?)\s+)?(?:are\s+|have\s+)?pass(?:ed|ing)?\b/gi;
 
@@ -35,12 +37,14 @@ const WRAPPED =
 const BLANKET = /\b(?:everything|all (?:is |are )?(?:done|finished|complete|ready|set)|(?:whole|entire|full) list|all (?:the |of the )?(?:items|points|things)|all of (?:it|them|this))\b/i;
 const REMOVED = /\b(?:removed|deleted|dropped)\b/i;
 
-// Lower case, single spaces, straight quotes. `at[i]` is where character i came from.
+// Lower case, single spaces, straight quotes, and no stars or back ticks: an AI's reply is full
+// of them, and the model leaves them out when it copies. `at[i]` is where character i came from.
 function normalise(text: string): { text: string; at: number[] } {
   let out = "";
   const at: number[] = [];
   for (let i = 0; i < text.length; i++) {
     let c = text[i];
+    if (c === "*" || c === "`") continue;
     if (/\s/.test(c)) {
       if (out === "" || out.endsWith(" ")) continue;
       c = " ";
@@ -129,7 +133,7 @@ function contextOf(reply: string, parts: Segment[]): string {
 
 function usableLink(raw: string): boolean {
   try {
-    return /[a-z0-9]\.[a-z]{2,}$/i.test(new URL(raw.replace(/[.,;:!?]+$/, "")).hostname);
+    return /[a-z0-9]\.[a-z]{2,}$/i.test(new URL(raw.replace(LINK_END, "")).hostname);
   } catch {
     return false;
   }
@@ -141,7 +145,7 @@ export function proofs(text: string): Proof[] {
   const add = (m: RegExpMatchArray) => found.push({ from: m.index!, to: m.index! + m[0].length });
   for (const m of text.matchAll(LINK)) {
     // The full stop or comma after a link ends the sentence. It is not part of the link.
-    const link = m[0].replace(/[.,;:!?]+$/, "");
+    const link = m[0].replace(LINK_END, "");
     if (usableLink(link)) found.push({ from: m.index, to: m.index + link.length });
   }
   if (!REMOVED.test(text)) for (const m of text.replace(LINK, (l) => " ".repeat(l.length)).matchAll(FILE)) add(m);
@@ -152,8 +156,11 @@ export function proofs(text: string): Proof[] {
   return found;
 }
 
+// "They gave you nothing" would be untrue beside a quote like this, even when it is Only claimed.
+export const hasProof = (quote: string | null) => quote !== null && proofs(quote).length > 0;
+
 const SMALL_WORDS = new Set(
-  "a an and are as at be been but by can could do does for from get had has have i if in into is it its make me my new of on or our please so that the their them then there they this to too up us want was we were when where which with would you your should must need needs able add added put set let sure page site website app".split(" "),
+  "a an and are as at be been but by can could do does for from get had has have i if in into is it its make me my new of on or our please so that the their them then there they this to too up us want was we were when where which with would you your should must need needs able add added put set let sure page site website app create write give provide include keep not no all any each every one than least under over about his her he she him who".split(" "),
 );
 
 function stem(word: string): string {
@@ -175,6 +182,24 @@ export function isAbout(item: string, passage: string): boolean {
   const there = contentWords(passage);
   const hits = [...wanted].filter((w) => there.has(w)).length;
   return hits >= Math.min(2, wanted.size) && hits / wanted.size >= 0.3;
+}
+
+// A short item often shares one word with its proof: "Email me my prescription" and "Your
+// prescription is attached: prescription-may.pdf". One word is enough when it is a fair part of
+// the item, nothing else on the list has it, and no other item fits the passage as well.
+function isOnlyAbout(own: Set<string>, rest: Set<string>[], passage: string): boolean {
+  if (rest.length === 0) return false;
+  const there = contentWords(passage);
+  const mine = [...own].filter((w) => there.has(w));
+  if (mine.length / own.size < 0.25 || !mine.some((w) => !rest.some((r) => r.has(w)))) return false;
+  return rest.every((r) => [...r].filter((w) => there.has(w)).length < mine.length || [...r].every((w) => own.has(w)));
+}
+
+// "Upload it as a draft" asks for a draft, so the word is no sign of unfinished work there.
+const STATE_WORDS = /\b(?:draft|missing|broken|blocked|pending|waiting|without|later)\b/gi;
+function unfinished(item: string, passage: string): boolean {
+  const asked = new Set(item.toLowerCase().match(STATE_WORDS) ?? []);
+  return UNFINISHED.test(passage.replace(STATE_WORDS, (w) => (asked.has(w.toLowerCase()) ? " " : w)));
 }
 
 function sharesAWord(item: string, passage: string): boolean {
@@ -202,33 +227,114 @@ export function usesWordsFrom(item: string, request: string): boolean {
 // on either side, the link is credited to neither. Some honest replies drop to "Only claimed"
 // because of this, which is the safe side.
 const SEPARATOR =
-  /[\n\t.!?;,|&(+*\u2013\u2014\u2022\u2026\u3002]|\s\/\s|\s-\s|[-=]>|\u2192|\s\d+[.)]\s|\p{Extended_Pictographic}|\b(?:and|but|while|plus|also|then|so|as well as)\b/iu;
+  /\.(?!\d)|,(?!\d)|[\n\t!?;|&(+*\u2013\u2014\u2022\u2026\u3002]|\s\/\s|\s-\s|[-=]>|\u2192|\s\d+[.)]\s|\p{Extended_Pictographic}|\b(?:and|but|while|plus|also|then|so|as well as)\b/iu;
 const POINTING = new Set(
-  "see look here link demo preview view check screenshot photo picture example live done ready".split(" ").map(stem),
+  "see look here link demo preview view check screenshot photo pic picture example live done ready".split(" ").map(stem),
 );
+// Words for the paper that proves something. "The cake is ordered, receipt in cake.pdf" is about
+// the cake, so these are skipped on the way back to what the sentence is about. Only when the
+// file or link names the thing too: "The logo is fixed, file attached: invoice.pdf" proves nothing.
+const PAPERS = new Set(
+  "receipt letter statement contract signed certificate confirmation report checklist ticket invoice bill notice proof copy document file result log build sheet job reference number attached enclosed itemized itemised think love adore hope read open download"
+    .split(" ")
+    .map(stem),
+);
+const ATTACHED = new Set(["attached", "enclosed"].map(stem));
 const NEAR = 400;
+// A link can be thousands of characters long. Its start is enough to see what it is about.
+const PROOF = 300;
 
-function wordsFor(text: string, from: number, to: number): string {
-  const proof = text.slice(from, to);
-  const useful = (piece: string) => [...contentWords(piece)].some((w) => !POINTING.has(w));
+const says = (piece: string, skip: Set<string>) => [...contentWords(piece)].some((w) => !skip.has(w));
+
+// "Map and parking | DONE | LINK". The first cell says what the row is about, as long as the
+// cells between it and the link only give a status.
+function rowTitle(text: string, from: number): string | null {
+  const cells = text.slice(text.lastIndexOf("\n", from - 1) + 1, from).replace(/^\s*\|/, "").split("|");
+  if (cells.length < 3 || cells.slice(1, -1).some((c) => says(c, POINTING))) return null;
+  return cells[0];
+}
+
+const sameStart = (a: string, b: string) => a === b || (a.length > 5 && b.length > 5 && a.slice(0, 6) === b.slice(0, 6));
+
+// `own` holds the item's words, `others` the words of everything else on the list. A paper
+// somebody asked for by itself is never skipped.
+function wordsFor(text: string, from: number, to: number, own: Set<string>, others: Set<string>): string {
+  const proof = text.slice(from, Math.min(to, from + PROOF));
+  const title = rowTitle(text, from);
+  if (title) return `${title} ${proof}`;
+  const named = names(proof, own);
+  const namesOther = names(proof, others);
+  // "The booking page is live and people can pick a day: example.com/book". The link names the item,
+  // so the words in between do not matter, unless it names something else on the list as well.
+  const useful = (piece: string) =>
+    named && others.size > 0
+      ? [...contentWords(piece)].some((w) => own.has(w) || (namesOther && others.has(w) && !POINTING.has(w)))
+      : says(piece, named ? new Set([...POINTING, ...PAPERS]) : POINTING);
   const before = text.slice(Math.max(0, from - NEAR), from).replace(LINK, "|").split(SEPARATOR).reverse();
   if (useful(before[0])) return `${before[0]} ${proof}`;
   const rest = text.slice(to, to + NEAR).replace(/^["')\]]+/, "");
   const after = rest.split(SEPARATOR)[0];
   if (useful(after)) return `${proof} ${after}`;
   const labelled = rest.replace(/^\s*(?:[-\u2013\u2014]\s|\()/, "").split(SEPARATOR)[0];
-  const earlier = before.find(useful);
+  const last = before.findIndex(useful);
+  const earlier = last === -1 ? undefined : before.slice(0, last + 1).reverse().join(" ");
   if (useful(labelled)) return earlier ? proof : `${proof} ${labelled}`;
   return `${earlier ?? ""} ${proof}`;
 }
 
-export function judge(item: string, finding: Finding | undefined, from: string | Prepared): Verdict {
+// Does the file or link itself name one of these words?
+const names = (proof: string, words: Set<string>) =>
+  [...contentWords(proof)].some((w) => !POINTING.has(w) && !PAPERS.has(w) && [...words].some((o) => sameStart(o, w)));
+
+// "The gate is fixed, here is the old one: old-gate.jpg". About the thing, but no proof of the work.
+const NO_PROOF = /\b(?:old|previous|original|mock-?ups?|maps?|plans?|directions|instructions|templates?|modell?ed on|based on|inspired by|similar to|guides?|before(?!\W+(?:and\W+)?after))\b/gi;
+
+// Looks only at the words right before the proof and at its name. If another item fits those
+// better, the proof is for that one: "The roof is repaired, invoice attached: roof-invoice.pdf".
+function nearerToAnother(text: string, from: number, to: number, item: string, own: Set<string>, rest: Set<string>[]): boolean {
+  const lead = text.slice(Math.max(0, from - NEAR), from).replace(LINK, "|").split(SEPARATOR).at(-1)!;
+  const name = text.slice(from, Math.min(to, from + PROOF));
+  const asked = item.toLowerCase();
+  const doubt = `${lead} ${name.replace(/https?:\/\/[^\s/]+/gi, " ").replace(/[-_/.]/g, " ")}`.match(NO_PROOF) ?? [];
+  if (doubt.some((w) => !asked.includes(w.toLowerCase()))) return true;
+  const there = contentWords(`${lead} ${name}`);
+  const before = contentWords(lead);
+  const count = (words: Set<string>) => [...words].filter((w) => there.has(w)).length;
+  const mine = count(own);
+  const namedBefore = [...own].some((w) => before.has(w));
+  return rest.some((words) => {
+    const theirs = count(words);
+    if (theirs > mine) return true;
+    // Both fit, and a paper stands right before the proof: "dog walked, receipt attached:
+    // dog-receipt.pdf" may be the receipt for the dog food.
+    return theirs > 0 && theirs === mine && !namedBefore && [...before].some((w) => PAPERS.has(w) && !ATTACHED.has(w) && !own.has(w));
+  });
+}
+
+// "The bus is booked and the juniors are registered, bus-ticket.pdf" proves the bus only. A proof
+// that is just tacked on after two different items counts for the one it names. When it names
+// neither, nobody can tell, so it counts for neither.
+function belongsElsewhere(text: string, from: number, to: number, own: Set<string>, others: Set<string>): boolean {
+  if (names(text.slice(from, Math.min(to, from + PROOF)), own)) return false;
+  const lead = text.slice(Math.max(0, from - NEAR), from).replace(LINK, "|").split(/[|\n]/).at(-1)!;
+  // "Tickets are on sale at LINK" says it outright. Only a proof set off by a sign is in doubt.
+  if (!/(?:[:,(]|[-\u2013\u2014])\s*$/.test(lead)) return false;
+  return lead.split(SEPARATOR).some((piece) => {
+    const words = [...contentWords(piece)].filter((w) => !POINTING.has(w) && !PAPERS.has(w));
+    return words.some((w) => others.has(w)) && !words.some((w) => own.has(w));
+  });
+}
+
+export function judge(item: string, finding: Finding | undefined, from: string | Prepared, list: string[] = []): Verdict {
   const prepared = typeof from === "string" ? prepare(from) : from;
+  const own = contentWords(item);
+  const rest = list.filter((other) => other !== item).map(contentWords);
+  const others = new Set(rest.flatMap((words) => [...words]).filter((w) => !own.has(w)));
   const evidence = passageFor(finding?.evidenceQuote, prepared);
   const claim = passageFor(finding?.claimQuote, prepared);
 
   for (const passage of [evidence, claim]) {
-    if (!passage || finding?.saysDone !== true || UNFINISHED.test(passage.context)) continue;
+    if (!passage || finding?.saysDone !== true || unfinished(item, passage.context)) continue;
     // Only the sentence that holds the link counts. Otherwise a quote that runs over several
     // sentences could borrow the words from one and the link from another.
     for (const part of passage.parts) {
@@ -239,19 +345,38 @@ export function judge(item: string, finding: Finding | undefined, from: string |
       const near = part.proofs
         .filter((p) => p.from < passage.to && p.to > passage.from)
         .slice(0, MAX_LINKS)
-        .map((p) => wordsFor(text, p.from + shift, p.to + shift));
-      if (near.some((words) => isAbout(item, words))) return { label: "Shown", quote: context };
+        .filter((p) => !belongsElsewhere(text, p.from + shift, p.to + shift, own, others))
+        .filter((p) => !nearerToAnother(text, p.from + shift, p.to + shift, item, own, rest))
+        .map((p) => {
+          const words = wordsFor(text, p.from + shift, p.to + shift, own, others);
+          // A file is often named after the whole job, as in "Here is the sketch: cake-sketch.jpg".
+          return { words, without: words.replace(text.slice(p.from + shift, p.to + shift), " ") };
+        });
+      const fits = ({ words, without }: { words: string; without: string }) =>
+        isAbout(item, words) ||
+        (passage === evidence && (isOnlyAbout(own, rest, words) || isOnlyAbout(own, rest, without)));
+      if (near.some(fits)) return { label: "Shown", quote: context };
     }
   }
 
   const said = [claim, evidence].find((p) => p && !(BLANKET.test(p.context) && !sharesAWord(item, p.context)));
   if (!said) return { label: "Not mentioned", quote: null };
   if (said.parts.some((part) => part.testsMissing)) return { label: "Not finished", quote: said.context };
-  // Both the model and the words must say so, because this label speaks for the other person.
-  if (finding?.saysDone === false && UNFINISHED.test(said.context)) {
-    return { label: "Not finished", quote: said.context };
-  }
-  return { label: "Only claimed", quote: said.context };
+  // The model's word is enough here. People say "not done" in too many ways for a list of words:
+  // "ready once you approve", "it comes to $4,350". Calling that "Only claimed" would put a
+  // promise in their mouth that they never made.
+  if (finding?.saysDone === false) return { label: "Not finished", quote: said.context };
+  // "It is done. You can see it here: LINK". Keep the second sentence too, so the page never says
+  // they gave nothing. Only when that sentence is not about something else on the list.
+  const gave =
+    evidence &&
+    said !== evidence &&
+    hasProof(evidence.context) &&
+    !hasProof(said.context) &&
+    (rest.length > 0
+      ? ![...contentWords(evidence.context)].some((w) => others.has(w))
+      : !says(evidence.context.replace(LINK, " ").replace(FILE, " "), new Set([...POINTING, ...PAPERS])));
+  return { label: "Only claimed", quote: gave ? `${said.context}\n${evidence.context}` : said.context };
 }
 
 export type ReportStatus = "done" | "partly_done" | "not_done";

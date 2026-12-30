@@ -1,12 +1,15 @@
-import type { Label } from "./labels.ts";
+import { hasProof, type Label } from "./labels.ts";
 
 export const MEANING: Record<Label | "You checked it", string> = {
   Shown: "They gave you something to look at. That does not mean it is right.",
   "Only claimed": "They said it is done and gave you nothing to look at.",
-  "Not finished": "They told you this is not done, or only partly done.",
+  "Not finished": "Their own words say it is not done, only partly done, or not done the way you asked.",
   "Not mentioned": "You asked for it and they said nothing about it.",
   "You checked it": "You looked at it yourself.",
 };
+
+// For a claim that came with a link or file that may be about something else, or with doubtful words.
+export const UNSURE = "They said it is done and gave something, but it is not clear that it shows this.";
 
 type Counted = { label: Label; checked: boolean };
 
@@ -35,28 +38,34 @@ export function updateLine(items: Counted[], reported: boolean, yours = true): s
   return `${asked} ${line[0].toUpperCase()}${line.slice(1)}.`;
 }
 
-export function followUp(item: string, label: Label): string | null {
+export function followUp(item: string, label: Label, quote: string | null = null): string | null {
   const thing = `"${item.replace(/[.\s]+$/, "")}"`;
   switch (label) {
     case "Shown":
       return null;
     case "Only claimed":
+      if (hasProof(quote)) {
+        return `Thanks for the update. You said this is done: ${thing}. I could not tell which part of what you sent shows it. Could you point me to it?`;
+      }
       return `Thanks for the update. You said this is done: ${thing}. Could you send me a link or a picture so I can see it?`;
     case "Not finished":
-      return `Thanks for telling me about this one: ${thing}. What is left to do, and when do you expect it to be ready?`;
+      return `Thanks for the update. From what you wrote, this does not look finished the way I asked: ${thing}. What is the plan for it?`;
     case "Not mentioned":
       return `Thanks for the update. I did not see anything about this: ${thing}. Is it done? If so, could you send me a link or a picture?`;
   }
 }
 
 // Every gap in one message, for people who would rather send one email than five.
-export function gapMessage(items: { text: string; label: Label }[]): string | null {
-  const lines = (label: Label) =>
-    items.filter((i) => i.label === label).map((i) => `- ${i.text.replace(/[.\s]+$/, "")}`);
+export function gapMessage(items: { text: string; label: Label; quote: string | null }[]): string | null {
+  const lines = (label: Label, proof?: boolean) =>
+    items
+      .filter((i) => i.label === label && (proof === undefined || hasProof(i.quote) === proof))
+      .map((i) => `- ${i.text.replace(/[.\s]+$/, "")}`);
   const groups = [
-    ["You said these are done. Could you send me a link or a picture for each?", lines("Only claimed")],
+    ["You said these are done. Could you send me a link or a picture for each?", lines("Only claimed", false)],
+    ["You said these are done too. Which link, file or test shows each one?", lines("Only claimed", true)],
     ["I did not see anything about these. Are they done?", lines("Not mentioned")],
-    ["You said these are not finished. What is left, and when do you expect them to be ready?", lines("Not finished")],
+    ["From what you wrote, these do not look finished the way I asked. What is the plan for each?", lines("Not finished")],
   ] as const;
   const parts = groups.filter(([, l]) => l.length > 0).map(([ask, l]) => `${ask}\n${l.join("\n")}`);
   return parts.length === 0 ? null : `Thanks for the update.\n\n${parts.join("\n\n")}\n\nThank you!`;
