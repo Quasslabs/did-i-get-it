@@ -83,7 +83,13 @@ export function Slip({
       <p className="copyname">
         <span>{NAMES[kind]}</span>
         <span>
-          {new Date(state.createdAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })}
+          {new Date(state.createdAt).toLocaleDateString("en-US", {
+            month: "long",
+            day: "numeric",
+            year: "numeric",
+            // Only the sample is drawn on the server, where the reader's own time is not known.
+            timeZone: kind === "sample" ? "UTC" : undefined,
+          })}
         </span>
       </p>
       <h1 className="update" id="result" tabIndex={-1}>
