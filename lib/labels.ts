@@ -239,6 +239,7 @@ const PAPERS = new Set(
     .split(" ")
     .map(stem),
 );
+const ATTACHED = new Set(["attached", "enclosed"].map(stem));
 const NEAR = 400;
 // A link can be thousands of characters long. Its start is enough to see what it is about.
 const PROOF = 300;
@@ -286,7 +287,7 @@ const names = (proof: string, words: Set<string>) =>
   [...contentWords(proof)].some((w) => !POINTING.has(w) && !PAPERS.has(w) && [...words].some((o) => sameStart(o, w)));
 
 // "The gate is fixed, here is the old one: old-gate.jpg". About the thing, but no proof of the work.
-const NO_PROOF = /\b(?:old|previous|original|mock-?ups?|maps?|plans?|directions|instructions|templates?|modell?ed on|based on|inspired by|similar to)\b/gi;
+const NO_PROOF = /\b(?:old|previous|original|mock-?ups?|maps?|plans?|directions|instructions|templates?|modell?ed on|based on|inspired by|similar to|guides?|before(?!\W+(?:and\W+)?after))\b/gi;
 
 // Looks only at the words right before the proof and at its name. If another item fits those
 // better, the proof is for that one: "The roof is repaired, invoice attached: roof-invoice.pdf".
@@ -304,7 +305,9 @@ function nearerToAnother(text: string, from: number, to: number, item: string, o
   return rest.some((words) => {
     const theirs = count(words);
     if (theirs > mine) return true;
-    return theirs > 0 && theirs === mine && !namedBefore && [...words].some((w) => PAPERS.has(w) && before.has(w) && !own.has(w));
+    // Both fit, and a paper stands right before the proof: "dog walked, receipt attached:
+    // dog-receipt.pdf" may be the receipt for the dog food.
+    return theirs > 0 && theirs === mine && !namedBefore && [...before].some((w) => PAPERS.has(w) && !ATTACHED.has(w) && !own.has(w));
   });
 }
 
@@ -364,13 +367,15 @@ export function judge(item: string, finding: Finding | undefined, from: string |
   // promise in their mouth that they never made.
   if (finding?.saysDone === false) return { label: "Not finished", quote: said.context };
   // "It is done. You can see it here: LINK". Keep the second sentence too, so the page never says
-  // they gave nothing. Only when that sentence is about nothing else.
+  // they gave nothing. Only when that sentence is not about something else on the list.
   const gave =
     evidence &&
     said !== evidence &&
     hasProof(evidence.context) &&
     !hasProof(said.context) &&
-    !says(evidence.context.replace(LINK, " ").replace(FILE, " "), new Set([...POINTING, ...PAPERS]));
+    (rest.length > 0
+      ? ![...contentWords(evidence.context)].some((w) => others.has(w))
+      : !says(evidence.context.replace(LINK, " ").replace(FILE, " "), new Set([...POINTING, ...PAPERS])));
   return { label: "Only claimed", quote: gave ? `${said.context}\n${evidence.context}` : said.context };
 }
 

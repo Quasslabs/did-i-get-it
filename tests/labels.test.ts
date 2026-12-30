@@ -203,6 +203,10 @@ test("review: a proof that fits another item better, or shows no work, is not Sh
     ["Reserve the Lisbon hotel near the beach", "Book flights", "The Lisbon hotel near the beach is reserved, map at https://maps.example.com/lisbon-beach"],
     ["Add a contact form", "Fix the logo", "The contact form is done, modelled on https://competitor.example.com/contact-form."],
     ["Fix the checkout bug", "Speed up search", "The checkout bug is fixed, 14 search tests passed"],
+    ["Walk the dog twice a day", "Buy dog food", "The dog was walked twice a day, receipt attached: dog-receipt.pdf"],
+    ["Repair the laptop screen", "Back up the laptop files", "The laptop screen is repaired, backup log: laptop-backup.txt"],
+    ["Fix the garden gate", "Cut the hedge", "The garden gate is fixed, before: garden-gate-before.jpg"],
+    ["Add a contact form", "Fix the logo", "I followed the guide at https://docs.example.com/contact-form to add the contact form."],
     ["File the tax return", "Pay the bill", "The tax return is filed, instructions are at https://www.example.gov/tax-return"],
   ]) {
     assert.equal(got(item, other, reply), "Only claimed", reply);
@@ -216,6 +220,13 @@ test("review: a link in the next sentence stays in the quote", () => {
   const { label, quote } = see(FORM, reply, "You can see it here: https://example.com/x7Yq2.", "The contact form is done.");
   assert.equal(label, "Only claimed");
   assert.ok(hasProof(quote));
+  for (const [item, claim, proof] of [
+    [FORM, "The contact form is done.", "Take a look at https://example.com/x7Yq2."],
+    ["Repair the roof", "The roof is repaired.", "I took some photos this morning: IMG-2041.jpg."],
+  ]) {
+    const got = judge(item, { id: 1, saysDone: true, claimQuote: claim, evidenceQuote: proof }, `${claim} ${proof}`, [item, "Order the cake"]);
+    assert.ok(hasProof(got.quote), proof);
+  }
 });
 
 test("review: long runs of signs and very long links stay quick", () => {
