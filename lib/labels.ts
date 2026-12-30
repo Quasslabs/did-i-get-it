@@ -22,7 +22,7 @@ const MAX_QUOTE = 2_000;
 const MAX_LINKS = 20;
 const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
-const FILE = /\b[\w-]{1,80}\.(?:png|jpe?g|gif|webp|heic|svg|pdf|mp[34]|mov|docx?|xlsx?|pptx?|csv|txt|md|zip)\b/gi;
+const FILE = /\b[\w-]{1,80}\.(?:png|jpe?g|gif|webp|heic|svg|pdf|mp[34]|mov|docx?|xlsx?|pptx?|csv|txt|md|zip|srt|vtt|html?|json|py|ts|ics|rtf|odt|psd|wav|webm|m4a|epub)\b/gi;
 const LINK = /https?:\/\/[^\s<>"')\]|\u2013\u2014\u2022\u2026\u2192\u3002]+/gi;
 const TESTS =
   /(?:\b(\d+)\s*(?:\/|(?:out\s+)?of(?:\s+the)?)\s*)?\b(\d+)\s+(?:(?:[a-z-]+\s+){0,2}(?:tests?|checks?)\s+)?(?:are\s+|have\s+)?pass(?:ed|ing)?\b/gi;
@@ -35,12 +35,14 @@ const WRAPPED =
 const BLANKET = /\b(?:everything|all (?:is |are )?(?:done|finished|complete|ready|set)|(?:whole|entire|full) list|all (?:the |of the )?(?:items|points|things)|all of (?:it|them|this))\b/i;
 const REMOVED = /\b(?:removed|deleted|dropped)\b/i;
 
-// Lower case, single spaces, straight quotes. `at[i]` is where character i came from.
+// Lower case, single spaces, straight quotes, and no stars or back ticks: an AI's reply is full
+// of them, and the model leaves them out when it copies. `at[i]` is where character i came from.
 function normalise(text: string): { text: string; at: number[] } {
   let out = "";
   const at: number[] = [];
   for (let i = 0; i < text.length; i++) {
     let c = text[i];
+    if (c === "*" || c === "`") continue;
     if (/\s/.test(c)) {
       if (out === "" || out.endsWith(" ")) continue;
       c = " ";
@@ -177,6 +179,24 @@ export function isAbout(item: string, passage: string): boolean {
   return hits >= Math.min(2, wanted.size) && hits / wanted.size >= 0.3;
 }
 
+// A short item often shares one word with its proof: "Email me my prescription" and "Your
+// prescription is attached: prescription-may.pdf". One word is enough when it is a fair part of
+// the item, nothing else on the list has it, and no other item fits the passage as well.
+function isOnlyAbout(own: Set<string>, rest: Set<string>[], passage: string): boolean {
+  if (rest.length === 0) return false;
+  const there = contentWords(passage);
+  const mine = [...own].filter((w) => there.has(w));
+  if (mine.length / own.size < 0.25 || !mine.some((w) => !rest.some((r) => r.has(w)))) return false;
+  return rest.every((r) => [...r].filter((w) => there.has(w)).length < mine.length || [...r].every((w) => own.has(w)));
+}
+
+// "Upload it as a draft" asks for a draft, so the word is no sign of unfinished work there.
+const STATE_WORDS = /\b(?:draft|missing|broken|blocked|pending|waiting|without|later)\b/gi;
+function unfinished(item: string, passage: string): boolean {
+  const asked = new Set(item.toLowerCase().match(STATE_WORDS) ?? []);
+  return UNFINISHED.test(passage.replace(STATE_WORDS, (w) => (asked.has(w.toLowerCase()) ? " " : w)));
+}
+
 function sharesAWord(item: string, passage: string): boolean {
   const there = contentWords(passage);
   return [...contentWords(item)].some((w) => there.has(w));
@@ -252,12 +272,13 @@ function wordsFor(text: string, from: number, to: number, own: Set<string>, othe
 export function judge(item: string, finding: Finding | undefined, from: string | Prepared, list: string[] = []): Verdict {
   const prepared = typeof from === "string" ? prepare(from) : from;
   const own = contentWords(item);
-  const others = new Set(list.flatMap((other) => [...contentWords(other)]).filter((w) => !own.has(w)));
+  const rest = list.filter((other) => other !== item).map(contentWords);
+  const others = new Set(rest.flatMap((words) => [...words]).filter((w) => !own.has(w)));
   const evidence = passageFor(finding?.evidenceQuote, prepared);
   const claim = passageFor(finding?.claimQuote, prepared);
 
   for (const passage of [evidence, claim]) {
-    if (!passage || finding?.saysDone !== true || UNFINISHED.test(passage.context)) continue;
+    if (!passage || finding?.saysDone !== true || unfinished(item, passage.context)) continue;
     // Only the sentence that holds the link counts. Otherwise a quote that runs over several
     // sentences could borrow the words from one and the link from another.
     for (const part of passage.parts) {
@@ -269,7 +290,8 @@ export function judge(item: string, finding: Finding | undefined, from: string |
         .filter((p) => p.from < passage.to && p.to > passage.from)
         .slice(0, MAX_LINKS)
         .map((p) => wordsFor(text, p.from + shift, p.to + shift, own, others));
-      if (near.some((words) => isAbout(item, words))) return { label: "Shown", quote: context };
+      const fits = (words: string) => isAbout(item, words) || (passage === evidence && isOnlyAbout(own, rest, words));
+      if (near.some(fits)) return { label: "Shown", quote: context };
     }
   }
 

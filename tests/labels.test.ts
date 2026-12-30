@@ -128,7 +128,35 @@ test("a paper that names nothing, or was asked for by itself, is not lent to ano
   assert.equal(see2(list[0], "The logo is fixed and the insurance certificate is in insurance-certificate.pdf.", list), "Only claimed");
   assert.equal(see2(list[1], "The logo is fixed and the insurance certificate is in insurance-certificate.pdf.", list), "Shown");
   assert.equal(see2(list[0], "The logo is fixed, the cake receipt is cake-receipt.pdf.", list), "Only claimed");
-  assert.equal(see2(list[2], "The logo is fixed, the cake receipt is cake-receipt.pdf.", list), "Only claimed");
+  assert.equal(see2(list[2], "The logo is fixed, the cake receipt is cake-receipt.pdf.", list), "Shown");
+});
+
+test("bold text and back ticks in an AI's reply do not hide what it says", () => {
+  const reply = "All set!\n\n**Dark mode:** works everywhere apart from `Settings`.\n**Contact form:** live at https://example.com/contact.";
+  const said = "Dark mode: works everywhere apart from Settings.";
+  assert.deepEqual(see("Add dark mode", reply, null, said, false), {
+    label: "Not finished",
+    quote: "**Dark mode:** works everywhere apart from `Settings`.",
+  });
+  assert.equal(see(FORM, reply, "Contact form: live at https://example.com/contact").label, "Shown");
+});
+
+test("one shared word is enough only when nothing else on the list has it", () => {
+  const prescription = "Your prescription is attached: prescription-may.pdf";
+  const got = (item: string, reply: string, list: string[]) =>
+    judge(item, { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, list).label;
+  const mine = "Email me my prescription";
+  assert.equal(got(mine, prescription, [mine, "Book an eye test for Lena"]), "Shown");
+  assert.equal(got(mine, prescription, [mine, "Explain the prescription to me"]), "Only claimed");
+  const easy = "Make prices easy for Dana to change without help";
+  assert.equal(got(easy, "The price list is a proper page: https://example.com/prices.", [easy, "Fix the map"]), "Only claimed");
+});
+
+test("asking for a draft does not make the draft unfinished", () => {
+  const item = "Upload the episode as a draft";
+  const got = (reply: string) => judge(item, { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, [item, "Cut the intro"]).label;
+  assert.equal(got("The episode is uploaded as a draft: https://example.net/drafts/ep31."), "Shown");
+  assert.equal(got("The episode will be uploaded as a draft: https://example.net/drafts/ep31."), "Only claimed");
 });
 
 test("a table row belongs to its first cell, unless another cell names something else", () => {
