@@ -21,7 +21,7 @@ export default function Page() {
         <h2>The best way to start</h2>
         <ol>
           <li>
-            <a href="/">Start a check yourself</a> with your own words. The AI then cannot shorten your request.
+            <a href="/#start">Start a check yourself</a> with your own words. The AI then cannot shorten your request.
           </li>
           <li>On your check, choose &ldquo;Copy the instructions&rdquo; and paste them to your AI.</li>
           <li>Open your check again to see what it reported.</li>

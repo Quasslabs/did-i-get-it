@@ -6,75 +6,66 @@ import { followUp, updateLine } from "./words.ts";
 // the model. The labels come from the same rules as a real check.
 const request = `Hi Sam,
 
-Here is what we need before the spring sale on March 3.
+Here are the five things we need before the spring sale on March 3.
 
-First, the booking page. People should be able to pick a day and a time, and they should not be able to pick a time that is already taken. When they book, they get an email with the day, the time and our address. We should get an email too, at the front desk.
-
-Second, please move the price list from the PDF to a real page.
-
-Third, last time the menu covered the whole phone screen and people could not close it. Please fix that.
-
-Please put the new opening hours in the footer: Tuesday to Saturday, 9 to 6. And tell me if any of this costs extra.
+1. An online booking page, so people can pick a day and a time.
+2. An email to the front desk every time somebody books.
+3. The price list moved out of the PDF and onto its own page.
+4. The phone menu fixed. Last time it covered the whole screen and nobody could close it.
+5. The new opening hours in the footer: Tuesday to Saturday, 9 to 6.
 
 Thanks,
 Robin`;
 
 const reply = `Hi Robin,
 
-Great news, everything on your list is finished!
+Great news, everything on your list is finished! It has been a big week and I am really proud of how this turned out.
 
-The booking page is ready, and you can pick a day and a time: https://staging.example.com/book. I tried to book a taken time twice and it was refused, see taken-time.png.
+The online booking page is live and people can pick a day and a time: https://salon.example.com/book. It is quick, clean and feels just like your brand. Behind the scenes I also tidied up the code, so the whole site is faster and easier to look after.
 
-Confirmation emails are working for customers. The front desk email is not set up yet, I will do it on Monday.
+The price list has its own page now and it looks fantastic. The phone menu is fixed too, and it is a much nicer experience all round.
 
-The price list has moved to its own page: https://staging.example.com/prices. I fixed the phone menu as well.
+Front desk emails are wired up and will start as soon as I have connected the mail service, which is a small job for next week.
 
-Speak soon,
+I also picked a warmer shade for the buttons, which I think you will love. It has been a pleasure as always!
+
 Sam`;
 
 const parts: { text: string; howToCheck: string; finding?: Omit<Finding, "id"> }[] = [
   {
-    text: "Make a booking page where people can pick a day and a time",
+    text: "Make an online booking page",
     howToCheck: "Open the page and book a time as if you were a customer.",
-    finding: { saysDone: true, evidenceQuote: "https://staging.example.com/book" },
+    finding: {
+      saysDone: true,
+      evidenceQuote: "The online booking page is live and people can pick a day and a time: https://salon.example.com/book.",
+    },
   },
   {
-    text: "Stop people from booking a time that is already taken",
-    howToCheck: "Book a time, then try to book the same one again.",
-    finding: { saysDone: true, evidenceQuote: "I tried to book a taken time twice and it was refused, see taken-time.png" },
-  },
-  {
-    text: "Email customers the day, the time and the address when they book",
-    howToCheck: "Book with your own email and see what arrives.",
-    finding: { saysDone: true, claimQuote: "Confirmation emails are working for customers." },
-  },
-  {
-    text: "Email the front desk about each booking",
+    text: "Email the front desk about every booking",
     howToCheck: "Make a booking and look in the front desk inbox.",
-    finding: { saysDone: false, claimQuote: "The front desk email is not set up yet, I will do it on Monday." },
+    finding: {
+      saysDone: false,
+      claimQuote: "Front desk emails are wired up and will start as soon as I have connected the mail service, which is a small job for next week.",
+    },
   },
   {
-    text: "Move the price list from the PDF to a real page",
-    howToCheck: "Open the page and compare a few prices with the PDF.",
-    finding: { saysDone: true, evidenceQuote: "The price list has moved to its own page: https://staging.example.com/prices." },
+    text: "Move the price list to its own page",
+    howToCheck: "Ask for the address, then compare a few prices with the PDF.",
+    finding: { saysDone: true, claimQuote: "The price list has its own page now and it looks fantastic." },
   },
   {
-    text: "Fix the phone menu so people can close it",
+    text: "Fix the phone menu so it closes",
     howToCheck: "Open the site on your phone, then open and close the menu.",
-    finding: { saysDone: true, claimQuote: "I fixed the phone menu as well." },
+    finding: { saysDone: true, claimQuote: "The phone menu is fixed too, and it is a much nicer experience all round." },
   },
   {
-    text: "Put the new opening hours in the footer: Tuesday to Saturday, 9 to 6",
+    text: "Put the new opening hours in the footer",
     howToCheck: "Scroll to the bottom of the home page and read the hours.",
-  },
-  {
-    text: "Say if any of this costs extra",
-    howToCheck: "Ask for a yes or no in writing.",
   },
 ];
 
 const items = parts.map((part, i) => {
-  const verdict = judge(part.text, part.finding && { id: i + 1, ...part.finding }, reply);
+  const verdict = judge(part.text, part.finding && { id: i + 1, ...part.finding }, reply, parts.map((p) => p.text));
   return {
     n: i + 1,
     text: part.text,
@@ -87,6 +78,9 @@ const items = parts.map((part, i) => {
     ask: followUp(part.text, verdict.label),
   };
 });
+
+// The line the home page quotes.
+export const sampleBoast = "Great news, everything on your list is finished!";
 
 export const sample: State = {
   role: "viewer",

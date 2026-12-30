@@ -148,8 +148,21 @@ test("one shared word is enough only when nothing else on the list has it", () =
   const mine = "Email me my prescription";
   assert.equal(got(mine, prescription, [mine, "Book an eye test for Lena"]), "Shown");
   assert.equal(got(mine, prescription, [mine, "Explain the prescription to me"]), "Only claimed");
+  const sketch = "Here is the sketch: cake-sketch.jpg.";
+  assert.equal(got("Send a sketch first", sketch, ["Send a sketch first", "Bake a two tier cake"]), "Shown");
+  assert.equal(got("Bake a two tier cake", sketch, ["Send a sketch first", "Bake a two tier cake"]), "Only claimed");
   const easy = "Make prices easy for Dana to change without help";
   assert.equal(got(easy, "The price list is a proper page: https://example.com/prices.", [easy, "Fix the map"]), "Only claimed");
+});
+
+test("a link that names the item reaches back over words about nothing else on the list", () => {
+  const list = ["Make an online booking page", "Move the price list to its own page"];
+  const got = (item: string, reply: string) =>
+    judge(item, { id: 1, saysDone: true, claimQuote: reply, evidenceQuote: reply }, reply, list).label;
+  const both = "The booking page is live and the price list has moved to https://example.com/prices.";
+  assert.equal(got(list[0], "The online booking page is live and people can pick a day: https://example.com/book."), "Shown");
+  assert.equal(got(list[0], both), "Only claimed");
+  assert.equal(got(list[0], "The booking page is live and the price list has moved: https://example.com/book-prices"), "Only claimed");
 });
 
 test("asking for a draft does not make the draft unfinished", () => {
@@ -178,10 +191,10 @@ test("an AI's own report follows the same rules", () => {
 
 test("the sample shows every kind of label, and its gaps make one message", () => {
   assert.deepEqual(sample.items.map((i) => i.label), [
-    "Shown", "Shown", "Only claimed", "Not finished", "Shown", "Only claimed", "Not mentioned", "Not mentioned",
+    "Shown", "Not finished", "Only claimed", "Only claimed", "Not mentioned",
   ]);
   const message = gapMessage(sample.items.filter((i) => i.ask)) ?? "";
-  assert.equal(message.match(/^- /gm)?.length, 5);
+  assert.equal(message.match(/^- /gm)?.length, 4);
   assert.equal(gapMessage([]), null);
 });
 

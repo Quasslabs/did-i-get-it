@@ -12,6 +12,8 @@ export function Check() {
   const [state, setState] = useState<State | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  // Which form the error belongs to, so it is shown beside the button that was pressed.
+  const [replyFailed, setReplyFailed] = useState(false);
   const [reply, setReply] = useState("");
   const [gone, setGone] = useState(false);
 
@@ -36,6 +38,7 @@ export function Check() {
   async function run(what: string, work: () => Promise<State>) {
     setBusy(what);
     setError("");
+    setReplyFailed(what === "reply");
     try {
       setState(await work());
       return true;
@@ -82,46 +85,64 @@ export function Check() {
   const yours = state.role === "person";
   const origin = window.location.origin;
 
+  const replyForm = (
+    <form
+      className="reply"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (!reply.trim()) {
+          document.getElementById("reply")?.focus();
+          setReplyFailed(true);
+          return setError("Paste their reply first.");
+        }
+        const ok = await run("reply", () =>
+          call<State>("/api/check/reply", { method: "POST", key: key!, body: { reply } }),
+        );
+        if (ok) {
+          setReply("");
+          // The answer is what they came for, so take them to it.
+          requestAnimationFrame(() => document.getElementById("result")?.focus());
+        }
+      }}
+    >
+      {!state.reply && <p className="step">Step 2 of 2</p>}
+      <label className="ask" htmlFor="reply">
+        {state.reply ? "Did they send more? Paste the new reply" : "Now paste what they told you"}
+      </label>
+      <p className="hint" id="reply-hint" style={{ marginBottom: "0.5rem" }}>
+        This text is stored and sent to an AI model too. Leave out passwords and private details.
+      </p>
+      <textarea
+        id="reply"
+        style={state.reply ? { minHeight: "5rem" } : undefined}
+        aria-describedby="reply-hint"
+        maxLength={LIMITS.text}
+        value={reply}
+        onChange={(e) => setReply(e.target.value)}
+        placeholder="Hi, all done! The booking page is live at..."
+      />
+      {error && replyFailed && (
+        <p className="error" role="alert" style={{ marginTop: "1rem" }}>
+          {error}
+        </p>
+      )}
+      <div className="row" style={{ marginTop: "1rem" }}>
+        <button className={state.reply ? "" : "main"} type="submit" disabled={busy !== ""}>
+          {busy === "reply" ? "Reading their reply..." : "Compare it with my list"}
+        </button>
+      </div>
+    </form>
+  );
+
   return (
     <main className="wrap sheet">
       <div>
-        {yours && (
-          <form
-            style={{ marginBottom: "2.5rem" }}
-            onSubmit={async (event) => {
-              event.preventDefault();
-              if (!reply.trim()) return setError("Paste their reply first.");
-              const ok = await run("reply", () =>
-                call<State>("/api/check/reply", { method: "POST", key: key!, body: { reply } }),
-              );
-              if (ok) setReply("");
-            }}
-          >
-            <label className="ask" htmlFor="reply">
-              {state.reply ? "Did they send more? Paste the new reply" : "Now paste what they told you"}
-            </label>
-            <p className="hint" id="reply-hint" style={{ marginBottom: "0.5rem" }}>
-              This text is stored and sent to an AI model too. Leave out passwords and private details.
-            </p>
-            <textarea
-              id="reply"
-              style={state.reply ? { minHeight: "5rem" } : undefined}
-              aria-describedby="reply-hint"
-              maxLength={LIMITS.text}
-              value={reply}
-              onChange={(e) => setReply(e.target.value)}
-              placeholder="Hi, all done! The booking page is live at..."
-            />
-            <div className="row" style={{ marginTop: "1rem" }}>
-              <button className={state.reply ? "" : "main"} type="submit" disabled={busy !== ""}>
-                {busy === "reply" ? "Reading their reply" : "Compare it with my list"}
-              </button>
-            </div>
-          </form>
+        {yours && !state.reply && replyForm}
+        {error && !replyFailed && (
+          <p className="error" role="alert" style={{ marginBottom: "1rem" }}>
+            {error}
+          </p>
         )}
-        <p className="status error" role="alert" style={{ marginBottom: "1rem" }}>
-          {error}
-        </p>
         <Slip
           state={state}
           kind={yours ? "yours" : "shared"}
@@ -137,6 +158,7 @@ export function Check() {
               : undefined
           }
         />
+        {yours && state.reply && replyForm}
       </div>
 
       <div className="side">
@@ -186,6 +208,7 @@ export function Check() {
                 if (!window.confirm("Delete this check for good?")) return;
                 setBusy("delete");
                 setError("");
+                setReplyFailed(false);
                 try {
                   await call("/api/check", { method: "DELETE", key: key! });
                   setGone(true);

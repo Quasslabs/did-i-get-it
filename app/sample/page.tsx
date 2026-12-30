@@ -9,7 +9,8 @@ export default function Page() {
     <main className="wrap sheet">
       <div>
         <p style={{ marginBottom: "1rem" }}>
-          This is a made-up example, so you can see a finished check. <a href="/">Start your own</a>.
+          A made-up example. Robin asked Sam for five things, and Sam wrote back that everything is finished.{" "}
+          <a href="/#start">Check your own</a>.
         </p>
         <Slip state={sample} kind="sample" />
       </div>

@@ -224,13 +224,13 @@ export function usesWordsFrom(item: string, request: string): boolean {
 const SEPARATOR =
   /\.(?!\d)|,(?!\d)|[\n\t!?;|&(+*\u2013\u2014\u2022\u2026\u3002]|\s\/\s|\s-\s|[-=]>|\u2192|\s\d+[.)]\s|\p{Extended_Pictographic}|\b(?:and|but|while|plus|also|then|so|as well as)\b/iu;
 const POINTING = new Set(
-  "see look here link demo preview view check screenshot photo picture example live done ready".split(" ").map(stem),
+  "see look here link demo preview view check screenshot photo pic picture example live done ready".split(" ").map(stem),
 );
 // Words for the paper that proves something. "The cake is ordered, receipt in cake.pdf" is about
 // the cake, so these are skipped on the way back to what the sentence is about. Only when the
 // file or link names the thing too: "The logo is fixed, file attached: invoice.pdf" proves nothing.
 const PAPERS = new Set(
-  "receipt letter statement contract signed certificate confirmation report checklist ticket invoice bill notice proof copy document file result log build sheet job order booking reference number attached enclosed itemized itemised think love adore hope read open download"
+  "receipt letter statement contract signed certificate confirmation report checklist ticket invoice bill notice proof copy document file result log build sheet job reference number attached enclosed itemized itemised think love adore hope read open download"
     .split(" ")
     .map(stem),
 );
@@ -255,8 +255,12 @@ function wordsFor(text: string, from: number, to: number, own: Set<string>, othe
   const title = rowTitle(text, from);
   if (title) return `${title} ${proof}`;
   const named = [...contentWords(proof)].some((w) => !PAPERS.has(w) && [...own].some((o) => sameStart(o, w)));
-  const skip = new Set([...POINTING, ...(named ? [...PAPERS].filter((w) => !others.has(w)) : [])]);
-  const useful = (piece: string) => says(piece, skip);
+  // "The booking page is live and people can pick a day: example.com/book". The link names the item,
+  // so words in between that belong to nothing else on the list are only more about the same thing.
+  const useful = (piece: string) =>
+    named && others.size > 0
+      ? [...contentWords(piece)].some((w) => own.has(w) || (others.has(w) && !POINTING.has(w)))
+      : says(piece, named ? new Set([...POINTING, ...PAPERS]) : POINTING);
   const before = text.slice(Math.max(0, from - NEAR), from).replace(LINK, "|").split(SEPARATOR).reverse();
   if (useful(before[0])) return `${before[0]} ${proof}`;
   const rest = text.slice(to, to + NEAR).replace(/^["')\]]+/, "");
@@ -289,8 +293,14 @@ export function judge(item: string, finding: Finding | undefined, from: string |
       const near = part.proofs
         .filter((p) => p.from < passage.to && p.to > passage.from)
         .slice(0, MAX_LINKS)
-        .map((p) => wordsFor(text, p.from + shift, p.to + shift, own, others));
-      const fits = (words: string) => isAbout(item, words) || (passage === evidence && isOnlyAbout(own, rest, words));
+        .map((p) => {
+          const words = wordsFor(text, p.from + shift, p.to + shift, own, others);
+          // A file is often named after the whole job, as in "Here is the sketch: cake-sketch.jpg".
+          return { words, without: words.replace(text.slice(p.from + shift, p.to + shift), " ") };
+        });
+      const fits = ({ words, without }: { words: string; without: string }) =>
+        isAbout(item, words) ||
+        (passage === evidence && (isOnlyAbout(own, rest, words) || isOnlyAbout(own, rest, without)));
       if (near.some(fits)) return { label: "Shown", quote: context };
     }
   }

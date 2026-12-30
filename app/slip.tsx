@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { proofs } from "../lib/labels.ts";
 import type { Item, State } from "../lib/service.ts";
 import { gapMessage, MEANING } from "../lib/words.ts";
 import { Box, Legend, type Mark } from "./parts.tsx";
@@ -52,6 +53,15 @@ function WithLinks({ text }: { text: string }) {
   );
 }
 
+// An AI's reply is full of stars and back ticks. They mean nothing to most readers.
+const tidy = (text: string) => text.replace(/\*\*|`/g, "");
+
+// "Gave you nothing to look at" would be untrue above a quote that holds a link.
+const meaning = (item: Item, mark: Mark) =>
+  mark === "Only claimed" && item.quote && proofs(item.quote).length > 0
+    ? "They said it is done. We could not tell whether the link, file or test they gave belongs to this."
+    : MEANING[mark];
+
 const linksIn = (text: string | null) => new Set((text?.match(LINK) ?? []).map((l) => l.replace(/[.,;:!?]+$/, "")));
 
 export function Slip({
@@ -79,11 +89,14 @@ export function Slip({
           {new Date(state.createdAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })}
         </span>
       </p>
-      <h1 className="update">{state.update}</h1>
-      <div className="row">
-        <CopyButton text={state.update}>Copy this update</CopyButton>
-        {reported && message && <CopyButton text={message}>Copy one message about every gap</CopyButton>}
-      </div>
+      <h1 className="update" id="result" tabIndex={-1}>
+        {state.update}
+      </h1>
+      {reported && message && (
+        <div className="row">
+          <CopyButton text={message}>Copy a message that asks about the rest</CopyButton>
+        </div>
+      )}
       {reported && onTick && (
         <p className="hint" style={{ marginTop: "1rem" }}>
           When you have looked at something yourself, tick its box.
@@ -120,12 +133,12 @@ export function Slip({
                     <span className="label">{item.checked && kind !== "yours" ? "Ticked by hand" : mark}.</span>{" "}
                     {item.checked && kind !== "yours"
                       ? "Whoever holds the private link to this check ticked this one."
-                      : MEANING[mark]}
+                      : meaning(item, mark)}
                   </p>
                 )}
                 {item.quote && (
                   <blockquote className={item.quote.length > 400 ? "long" : undefined} tabIndex={item.quote.length > 400 ? 0 : undefined}>
-                    <WithLinks text={item.quote} />
+                    <WithLinks text={tidy(item.quote)} />
                   </blockquote>
                 )}
                 {item.note && <p>Their note: {item.note}</p>}
@@ -147,6 +160,9 @@ export function Slip({
           );
         })}
       </ol>
+      <div className="row" style={{ marginTop: "1.5rem" }}>
+        <CopyButton text={state.update}>Copy the summary line</CopyButton>
+      </div>
     </article>
   );
 }
