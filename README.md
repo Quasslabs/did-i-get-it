@@ -89,3 +89,7 @@ English only. The rules look for English words such as "not" and "later", and Ha
 ## Privacy
 
 No accounts. Pasted text is sent to an AI model on Amazon Web Services and stored, and the people who run the site could read it. Each check has its own long random links: a private one, one to share that can only read, and one for an AI that can report but never tick. Checks close after 30 days and can be deleted at any time. A backup can keep one for about a day longer. The server never opens a link that somebody pasted.
+
+## License
+
+[MIT](LICENSE). You may use, change and share this code, also commercially, as long as you keep the copyright notice.
