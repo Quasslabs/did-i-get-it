@@ -9,7 +9,6 @@ const slip = Archivo({ subsets: ["latin"], axes: ["wdth"], variable: "--font-sli
 export const metadata: Metadata = {
   title: { default: "Did I get what I asked for?", template: "%s | Did I get what I asked for?" },
   description: "Paste what you asked for and what they told you. See what was shown, what was only claimed and what nobody mentioned.",
-  robots: { index: false, follow: false },
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#bccbc5" };
 

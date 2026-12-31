@@ -3,11 +3,14 @@ import type { NextConfig } from "next";
 const config: NextConfig = {
   poweredByHeader: false,
   async headers() {
+    const hidden = [{ key: "X-Robots-Tag", value: "noindex, nofollow" }];
     return [
+      // Search engines may list the public pages, but never a person's check or the API.
+      { source: "/check", headers: hidden },
+      { source: "/api/:path*", headers: hidden },
       {
         source: "/:path*",
         headers: [
-          { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },
           { key: "Referrer-Policy", value: "no-referrer" },
