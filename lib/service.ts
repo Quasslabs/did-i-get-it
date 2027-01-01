@@ -2,7 +2,8 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Db, Query, Row } from "./db.ts";
 import { judge, judgeReport, prepare, type Finding, type Label, type ReportStatus } from "./labels.ts";
 import { LIMITS } from "./limits.ts";
-import { hasEverydayEnglish, NotEnglishError, TooMuchError, type Model } from "./model.ts";
+import { hasEverydayEnglish, NotEnglishError, TooMuchError, type ListedItem, type Model } from "./model.ts";
+import { codeFor, firstSaved, savedOrNew, trimLines, type Saved } from "./reuse.ts";
 import { ENGLISH_ONLY, ENGLISH_ONLY_REPLY, followUp, freeChecks, RESET_WORDS, updateLine } from "./words.ts";
 
 // CHECKS_PER_DAY and CHECKS_PER_VISITOR count whole checks, a request and one reply. They are
@@ -99,6 +100,27 @@ export function otherAlphabet(value: string): boolean {
   return foreign && !hasEverydayEnglish(plain);
 }
 
+const savedList: Saved<ListedItem[]> = async (query, code) => {
+  const rows = await query<{ text: string; how_to_check: string; list_ms: number }>(
+    `select i.text, i.how_to_check, c.list_ms from public.items i
+     join (select id, list_ms from public.checks where list_code = $1 and expires_at > now() order by id limit 1) c
+       on c.id = i.check_id
+     order by i.n`,
+    [code],
+  );
+  if (rows.length === 0) return undefined;
+  return { value: rows.map((r) => ({ text: r.text, howToCheck: r.how_to_check })), tookMs: rows[0].list_ms };
+};
+
+const savedReading: Saved<Finding[]> = async (query, code) => {
+  const [row] = await query<{ findings: string; took_ms: number }>(
+    `select r.findings, r.took_ms from public.readings r join public.checks c on c.id = r.check_id
+     where r.code = $1 and c.expires_at > now() order by c.id limit 1`,
+    [code],
+  );
+  return row && { value: JSON.parse(row.findings), tookMs: row.took_ms };
+};
+
 const LATER_REPLY = "\n\n[Later reply]\n\n";
 
 function text(value: unknown, what: string, max: number): string {
@@ -108,11 +130,13 @@ function text(value: unknown, what: string, max: number): string {
   }
   // Invisible control characters and broken halves of characters mean nothing to a reader and
   // cost up to six times more than letters. Tabs stay, and every kind of line break becomes one.
-  const plain = value
-    .toWellFormed()
-    .replace(/\r\n?|[\v\f]/g, "\n")
-    .replace(/[\u0000-\u0008\u000e-\u001f\u007f]/g, "");
-  if (plain.trim() === "") throw new ServiceError(400, `Add ${what} first.`);
+  const plain = trimLines(
+    value
+      .toWellFormed()
+      .replace(/\r\n?|[\v\f]/g, "\n")
+      .replace(/[\u0000-\u0008\u000e-\u001f\u007f]/g, ""),
+  );
+  if (plain === "") throw new ServiceError(400, `Add ${what} first.`);
   // Measured as it is sent, and as it reads with every sign written out in full: one Arabic
   // sign stands for eighteen letters.
   const bytes = Math.max(Buffer.byteLength(JSON.stringify(plain)), Buffer.byteLength(plain.normalize("NFKC")));
@@ -246,28 +270,33 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
     if (otherAlphabet(asked)) throw new ServiceError(422, ENGLISH_ONLY);
     await sweep();
     await takeOne(visitor);
-    const items = await ask(
-      model.listItems(asked),
-      "That asks for more things than one check can hold. Split it into two and check each part.",
-      ENGLISH_ONLY,
+    const code = codeFor(model.version, "list", asked);
+    const answer = await savedOrNew(db.query, code, savedList, () =>
+      ask(
+        model.listItems(asked),
+        "That asks for more things than one check can hold. Split it into two and check each part.",
+        ENGLISH_ONLY,
+      ),
     );
-    if (items.length === 0) {
+    if (answer.value.length === 0) {
       throw new ServiceError(422, "We could not find anything being asked for in that text. Paste the message where you asked for the work.");
     }
     const person = `p_${randomBytes(32).toString("base64url")}`;
     const agent = agentKey(person);
     const view = viewKey(agent);
-    await db.transaction(async (query) => {
+    const items = await db.transaction(async (query) => {
+      const { value: items, tookMs } = await firstSaved(query, code, answer, savedList);
       const [{ id }] = await query<{ id: string }>(
-        `insert into public.checks (person_hash, view_hash, agent_hash, started_by, request)
-         values ($1, $2, $3, $4, $5) returning id`,
-        [hash(person), hash(view), hash(agent), startedBy, asked],
+        `insert into public.checks (person_hash, view_hash, agent_hash, started_by, request, list_code, list_ms)
+         values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+        [hash(person), hash(view), hash(agent), startedBy, asked, code, tookMs],
       );
       await query(
         `insert into public.items (check_id, n, text, how_to_check)
          select $1, t.n, t.text, t.tip from unnest($2::int[], $3::text[], $4::text[]) as t (n, text, tip)`,
         [id, items.map((_, i) => i + 1), items.map((i) => i.text), items.map((i) => i.howToCheck)],
       );
+      return items;
     });
     return { person, view, agent, items: items.map((item, i) => ({ item: i + 1, text: item.text })) };
   }
@@ -313,11 +342,29 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
         "select n, text from public.items where check_id = $1 order by n",
         [row.id],
       );
-      const findings = await ask(
-        model.matchReply(items.map((i) => i.text), said),
-        "That reply covers more than we can compare at once. Paste it in two parts, one after the other.",
-        ENGLISH_ONLY_REPLY,
+      const list = items.map((i) => i.text);
+      const code = codeFor(model.version, "match", list, said);
+      const answer = await savedOrNew(db.query, code, savedReading, () =>
+        ask(
+          model.matchReply(list, said),
+          "That reply covers more than we can compare at once. Paste it in two parts, one after the other.",
+          ENGLISH_ONLY_REPLY,
+        ),
       );
+      const findings = await db.transaction(async (query) => {
+        const { value, tookMs } = await firstSaved(query, code, answer, savedReading);
+        // An answer that skips an item is used once, for this check, and not saved.
+        if (code && items.every((_, i) => value.some((f) => f.id === i + 1))) {
+          // Nothing is saved when the check was deleted while the model was reading.
+          await query(
+            `insert into public.readings (check_id, code, findings, took_ms)
+             select id, $2, $3, $4 from public.checks where id = $1 for key share
+             on conflict do nothing`,
+            [row.id, code, JSON.stringify(value), tookMs],
+          );
+        }
+        return value;
+      });
       const byItem = new Map<number, Finding[]>();
       for (const f of findings) {
         const mine = byItem.get(f.id) ?? [];
@@ -330,7 +377,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       const verdicts = items.map(
         (item, i) =>
           (byItem.get(i + 1) ?? [undefined])
-            .map((f) => judge(item.text, f, prepared, items.map((i) => i.text)))
+            .map((f) => judge(item.text, f, prepared, list))
             .sort((a, b) => order.indexOf(b.label) - order.indexOf(a.label))[0],
       );
 
