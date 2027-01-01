@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { ANSWER_VERSION } from "../lib/answer-version.ts";
 import type { Finding } from "../lib/labels.ts";
 import { bedrockModel, type Model } from "../lib/model.ts";
@@ -165,12 +165,9 @@ test("another model, or another version of the prompts and rules, never gets an 
 
 test("the version names the model, and changes with every change to the prompts or the rules", () => {
   assert.equal(bedrockModel(undefined, "some-model").version, `some-model|${ANSWER_VERSION}`);
-  const now = createHash("sha256");
-  for (const file of ["model.ts", "labels.ts"]) {
-    now.update(readFileSync(new URL(`../lib/${file}`, import.meta.url), "utf8").replace(/\r\n/g, "\n"));
-  }
-  const expected = now.digest("hex").slice(0, 16);
-  assert.equal(ANSWER_VERSION, expected, `lib/model.ts or lib/labels.ts changed. Set ANSWER_VERSION to "${expected}".`);
+  // The same check that runs before every deploy build.
+  const check = spawnSync(process.execPath, [fileURLToPath(new URL("../lib/check-version.mjs", import.meta.url))]);
+  assert.equal(check.status, 0, String(check.stderr));
 });
 
 test("rows from before this change, and a model without a version, are never reused", async () => {
@@ -231,6 +228,37 @@ test("two at the same moment both get the answer that was saved first", async ()
   const started = await Promise.all([1, 2].map(() => service.startForPerson("Add form", "v")));
   const [a, b] = await Promise.all(started.map(({ key }) => service.pasteReply(key, "The form is ready", "v")));
   assert.deepEqual(a.items, b.items);
+});
+
+test("an answer is saved under a lock, and looked up again after the lock", async () => {
+  // The database in these tests runs one transaction at a time, so the order is checked here.
+  const { db, plan } = await versioned();
+  const said: string[] = [];
+  const watched: typeof db = {
+    query: db.query,
+    transaction: (work) =>
+      db.transaction((query) =>
+        work((sql, params) => {
+          said.push(sql);
+          return query(sql, params);
+        }),
+      ),
+  };
+  const model: Model = {
+    version: plan.version,
+    listItems: async () => [{ text: "Add form", howToCheck: "Look." }],
+    matchReply: async () => [{ id: 1, saysDone: true, claimQuote: "The form is ready" }],
+  };
+  const service = createService(watched, model, () => ({ pasting: true, checksPerDay: 9, checksPerVisitor: 9 }));
+  const order = (...parts: string[]) => {
+    const at = parts.map((part) => said.findIndex((sql) => sql.includes(part)));
+    assert.ok(at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1])), `${parts}: ${at}`);
+    said.length = 0;
+  };
+  const { key } = await service.startForPerson("Add form", "v");
+  order("pg_advisory_xact_lock", "where list_code = $1", "insert into public.checks");
+  await service.pasteReply(key, "The form is ready", "v");
+  order("pg_advisory_xact_lock", "where r.code = $1", "insert into public.readings");
 });
 
 test("a reused answer still counts for the visitor, for everyone and for the check", async () => {

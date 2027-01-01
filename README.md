@@ -69,7 +69,7 @@ To score a set with the real model: `PAIRS=pairs-e node eval/run.ts model <model
 
 A check is two model calls, one for the request and one for the reply. On the last 24 conversations it averaged $0.0064. That is the model only.
 
-The largest check allowed can cost about $0.11, and a long English one about $0.04. These limits hold it there: 12,000 characters and 20,000 bytes for each text, 3,000 tokens for each answer, and a second try only for short texts. `CHECKS_PER_DAY` and `CHECKS_PER_VISITOR` limit how many can run. A repeated text costs no model call, but it counts toward these limits like any other.
+The largest check allowed can cost about $0.11, and a long English one about $0.04. These limits hold it there: 12,000 characters and 20,000 bytes for each text, 3,000 tokens for each answer, and a second try only for short texts. `CHECKS_PER_DAY` and `CHECKS_PER_VISITOR` limit how many can run. A repeated text usually costs no model call, but it counts toward these limits like any other.
 
 ## The model
 
@@ -82,7 +82,7 @@ To change it, in this order, so the site never asks for a model it may not use:
 3. Deploy.
 4. Take the old model out of the role, so it allows only one.
 
-A change to the prompts or rules needs a new code in [lib/answer-version.ts](lib/answer-version.ts). A test fails until it is there, and prints it.
+A change to the prompts or rules needs a new code in [lib/answer-version.ts](lib/answer-version.ts). The tests and the deploy build fail until it is there, and print it.
 
 The server log says which model answered, in lines that start with `model used`. The accuracy above is for Haiku 4.5 only.
 
@@ -94,7 +94,7 @@ English only. The rules look for English words such as "not" and "later", and Ha
 
 No accounts. Pasted text is sent to an AI model on Amazon Web Services and stored, and the people who run the site could read it. Each check has its own long random links: a private one, one to share that can only read, and one for an AI that can report but never tick. Checks close after 30 days and can be deleted at any time. A backup can keep one for about a day longer. What the model said, and the one-way code used to find the same text again, are part of the check and are erased with it. If somebody else pasted the same text, their own check stays.
 
-The site never tells a visitor that a text was pasted before, and an answer that is used again takes about as long as the first one did. Somebody who already has the exact text could still try it many times and guess from small signs, such as the same wording after they deleted their own check.
+The site never tells a visitor that a text was pasted before, and an answer that is used again takes about as long as the first one did, up to 25 seconds. Somebody who already has the exact text could still guess from small signs: an unusually slow answer, an answer while the AI model is down, or the same wording after they deleted their own check.
 
 The server never opens a link that somebody pasted.
 
