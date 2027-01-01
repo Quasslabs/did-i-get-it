@@ -5,8 +5,9 @@ const config: NextConfig = {
   async headers() {
     const hidden = [{ key: "X-Robots-Tag", value: "noindex, nofollow" }];
     return [
-      // Search engines may list the public pages, but never a person's check or the API.
+      // Search engines may list the public pages, but never a person's check, a private page or the API.
       { source: "/check", headers: hidden },
+      { source: "/mine", headers: hidden },
       { source: "/api/:path*", headers: hidden },
       {
         source: "/:path*",

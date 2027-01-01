@@ -49,8 +49,19 @@ export type State = {
   items: Item[];
   canCheck: boolean;
   canDelete: boolean;
+  // Started with a personal AI key, so it is on that person's private page.
+  onPage: boolean;
   keys?: { view: string; agent: string };
 };
+
+export type PageCheck = {
+  id: string;
+  title: string;
+  createdAt: string;
+  finished: boolean;
+  counts: Record<Label | "You checked it", number>;
+};
+export type Page = { keyWorks: boolean; keyExpiresAt: string; checks: PageCheck[] };
 
 export class ServiceError extends Error {
   readonly status: number;
@@ -63,6 +74,9 @@ export class ServiceError extends Error {
   }
 }
 
+// Names the daily limit that was reached. Never leaves this file.
+class FullError extends Error {}
+
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 // The person's key gives the AI's key, and the AI's key gives the viewing key. It does not work
 // the other way round, so nobody can climb from a shared link to a stronger one.
@@ -72,6 +86,17 @@ const agentKey = (person: string) => derive(person, "a");
 const viewKey = (agent: string) => derive(agent, "v");
 const KEY = /^([pva])_[A-Za-z0-9_-]{43}$/;
 
+// A private page (o_) and its AI key (k_) are two separate random values, so neither gives the
+// other. The page's link and a check's number together open that check as the person.
+const secret = (prefix: string) => `${prefix}_${randomBytes(32).toString("base64url")}`;
+const PAGE_KEY = /^o_[A-Za-z0-9_-]{43}$/;
+const AI_KEY = /^k_[A-Za-z0-9_-]{43}$/;
+const PAGE_CHECK = /^(o_[A-Za-z0-9_-]{43})\.([1-9]\d{0,14})$/;
+// A page stays open while its key works or any of its checks is still open.
+const PAGE_OPEN = `(p.key_expires_at > now() or exists
+  (select 1 from public.checks o where o.page_id = p.id and o.expires_at > now()))`;
+type PageRow = { id: string | number; key_expires_at: Date | string };
+
 type CheckRow = {
   id: string | number;
   started_by: "person" | "ai";
@@ -80,14 +105,20 @@ type CheckRow = {
   created_at: Date | string;
   expires_at: Date | string;
   finished_at: Date | string | null;
+  page_id: string | number | null;
 } & Row;
 
-// Whoever started a check can delete it. A shared link never can, because it gets passed around.
-const mayDelete = (role: Role, startedBy: "person" | "ai") =>
-  role === (startedBy === "person" ? "person" : "agent");
+// Whoever started a check can delete it. A check on a private page belongs to the person, even
+// though their AI started it. A shared link never can, because it gets passed around.
+const mayDelete = (role: Role, row: CheckRow) =>
+  role === (row.started_by === "person" || row.page_id !== null ? "person" : "agent");
 
 const NOT_FOUND =
   "This check was not found. The link may be incomplete, or the check was deleted or is older than 30 days.";
+const PAGE_NOT_FOUND =
+  "This private page was not found. The link may be incomplete, or the page was deleted or has closed.";
+// One answer for every reason, so a guess learns nothing.
+const BAD_AI_KEY = "This AI key does not work. It may be mistyped, replaced, out of date or deleted.";
 
 // Mostly letters from another alphabet. Told apart here, before anything is spent. Languages
 // that share our alphabet are told apart by the model.
@@ -128,48 +159,88 @@ function text(value: unknown, what: string, max: number): string {
 export function createService(db: Db, model: Model, settings: () => Settings = settingsFromEnv) {
   async function sweep() {
     await db.query("delete from public.checks where expires_at <= now()");
+    await db.query(`delete from public.pages p where not ${PAGE_OPEN}`);
     await db.query("delete from public.usage where day < (now() at time zone 'utc')::date");
     await db.query("delete from public.day_salts where day < (now() at time zone 'utc')::date");
   }
 
-  // Takes one reading from today's allowance, before any model call. A full check is two
-  // readings, the request and the reply, so the limits are doubled here. Both counters move
-  // together or not at all, and the limit is tested inside the same statement that adds one.
-  async function takeOne(visitor: string) {
-    const checksPerDay = settings().checksPerDay * 2;
-    const checksPerVisitor = settings().checksPerVisitor * 2;
-    const full = await db.transaction(async (query) => {
-      await query(
-        "insert into public.day_salts values ((now() at time zone 'utc')::date, $1) on conflict do nothing",
-        [randomBytes(16).toString("hex")],
-      );
-      const [{ salt }] = await query<{ salt: string }>(
-        "select salt from public.day_salts where day = (now() at time zone 'utc')::date",
-      );
-      const add = async (who: string, limit: number) =>
-        limit > 0 &&
-        (
-          await query(
+  // Adds one to each of today's counters, and gives the name of the first one that is full. They
+  // all move together or not at all, and the limit is tested inside the same statement that adds
+  // one. `who` is stored as a one-way code that changes every day.
+  async function take(counters: { name: string; who?: string; limit: number }[]): Promise<string | null> {
+    return db
+      .transaction(async (query) => {
+        await query(
+          "insert into public.day_salts values ((now() at time zone 'utc')::date, $1) on conflict do nothing",
+          [randomBytes(16).toString("hex")],
+        );
+        const [{ salt }] = await query<{ salt: string }>(
+          "select salt from public.day_salts where day = (now() at time zone 'utc')::date",
+        );
+        for (const { name, who, limit } of counters) {
+          if (limit <= 0) throw new FullError(name);
+          const added = await query(
             `insert into public.usage as u (day, who, used) values ((now() at time zone 'utc')::date, $1, 1)
              on conflict (day, who) do update set used = u.used + 1 where u.used < $2 returning used`,
-            [who, limit],
-          )
-        ).length === 1;
-      if (!(await add(hash(`${salt}|${visitor}`), checksPerVisitor))) return "visitor";
-      if (!(await add("total", checksPerDay))) throw new ServiceError(429, "total");
-      return null;
-    }).catch((error) => {
-      if (error instanceof ServiceError) return "total";
-      throw error;
-    });
-    if (!full) return;
+            [who === undefined ? name : hash(`${salt}|${who}`), limit],
+          );
+          if (added.length === 0) throw new FullError(name);
+        }
+        return null;
+      })
+      .catch((error) => {
+        if (error instanceof FullError) return error.message;
+        throw error;
+      });
+  }
+
+  function usedUp(message: string) {
     const next = new Date();
     next.setUTCHours(24, 0, 0, 0);
+    return new ServiceError(429, message, next.toISOString());
+  }
+
+  // Takes one reading from today's allowance, before any model call. A full check is two
+  // readings, the request and the reply, so the limits are doubled here. A reading made with a
+  // personal AI key counts for the visitor as always, and for that key's page as well.
+  async function takeOne(visitor: string, pageId?: string) {
+    const { checksPerDay, checksPerVisitor } = settings();
+    const limit = checksPerVisitor * 2;
+    const full = await take([
+      { name: "visitor", who: visitor, limit },
+      ...(pageId === undefined ? [] : [{ name: "page", who: `page|${pageId}`, limit }]),
+      { name: "total", limit: checksPerDay * 2 },
+    ]);
+    if (!full) return;
+    const allowance = freeChecks(checksPerVisitor, "for today");
     const used =
       full === "visitor"
-        ? `This internet connection has used its ${freeChecks(settings().checksPerVisitor, "for today")}.`
-        : "Today's free checks for everyone are used up.";
-    throw new ServiceError(429, `${used} New ones start ${RESET_WORDS}. The sample is always open.`, next.toISOString());
+        ? `This internet connection has used its ${allowance}.`
+        : full === "page"
+          ? `This AI key has used its ${allowance}.`
+          : "Today's free checks for everyone are used up.";
+    throw usedUp(`${used} New ones start ${RESET_WORDS}. The sample is always open.`);
+  }
+
+  async function pageOfAiKey(aiKey: unknown, query: Query = db.query, lock = false): Promise<string> {
+    const [page] =
+      typeof aiKey === "string" && AI_KEY.test(aiKey)
+        ? await query<PageRow>(
+            `select * from public.pages where ai_hash = $1 and key_expires_at > now()${lock ? " for update" : ""}`,
+            [hash(aiKey)],
+          )
+        : [];
+    if (!page) throw new ServiceError(401, BAD_AI_KEY);
+    return String(page.id);
+  }
+
+  async function findPage(key: unknown): Promise<PageRow> {
+    const [page] =
+      typeof key === "string" && PAGE_KEY.test(key)
+        ? await db.query<PageRow>(`select * from public.pages p where p.page_hash = $1 and ${PAGE_OPEN}`, [hash(key)])
+        : [];
+    if (!page) throw new ServiceError(404, PAGE_NOT_FOUND);
+    return page;
   }
 
   async function ask<T>(work: Promise<T>, tooMuch: string, notEnglish: string): Promise<T> {
@@ -188,6 +259,20 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
   }
 
   async function find(key: unknown, query: Query = db.query, lock = false): Promise<{ role: Role; row: CheckRow }> {
+    const onPage = typeof key === "string" ? PAGE_CHECK.exec(key) : null;
+    if (onPage) {
+      const [row] = await query<CheckRow>(
+        `select c.* from public.checks c join public.pages p on p.id = c.page_id
+         where p.page_hash = $1 and c.id = $2 and c.expires_at > now()${lock ? " for update of c" : ""}`,
+        [hash(onPage[1]), onPage[2]],
+      );
+      if (!row) throw new ServiceError(404, NOT_FOUND);
+      return { role: "person", row };
+    }
+    // Said for anything that looks like such a key, working or not.
+    if (typeof key === "string" && key.startsWith("k_")) {
+      throw new ServiceError(403, "A personal AI key only starts checks. Use the key you got when this check was started.");
+    }
     const kind = typeof key === "string" ? KEY.exec(key)?.[1] : undefined;
     if (!kind) throw new ServiceError(404, NOT_FOUND);
     const [column, role] = (
@@ -233,19 +318,21 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       update: updateLine(items, reported, role === "person"),
       items,
       canCheck: role === "person",
-      canDelete: mayDelete(role, row.started_by),
+      canDelete: mayDelete(role, row),
+      onPage: row.page_id !== null,
       ...(personKey ? { keys: { view: viewKey(agentKey(personKey)), agent: agentKey(personKey) } } : {}),
     };
   }
 
-  async function start(startedBy: "person" | "ai", request: unknown, visitor: string) {
+  async function start(startedBy: "person" | "ai", request: unknown, visitor: string, aiKey?: string) {
     if (!settings().pasting) {
       throw new ServiceError(503, "New checks are switched off for now. You can still open the sample.");
     }
     const asked = text(request, "what you asked for", LIMITS.text);
     if (otherAlphabet(asked)) throw new ServiceError(422, ENGLISH_ONLY);
+    const pageId = aiKey === undefined ? undefined : await pageOfAiKey(aiKey);
     await sweep();
-    await takeOne(visitor);
+    await takeOne(visitor, pageId);
     const items = await ask(
       model.listItems(asked),
       "That asks for more things than one check can hold. Split it into two and check each part.",
@@ -254,14 +341,16 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
     if (items.length === 0) {
       throw new ServiceError(422, "We could not find anything being asked for in that text. Paste the message where you asked for the work.");
     }
-    const person = `p_${randomBytes(32).toString("base64url")}`;
+    const person = secret("p");
     const agent = agentKey(person);
     const view = viewKey(agent);
     await db.transaction(async (query) => {
+      // Looked up again and held: the key may have been replaced while the model was reading.
+      const page = aiKey === undefined ? null : await pageOfAiKey(aiKey, query, true);
       const [{ id }] = await query<{ id: string }>(
-        `insert into public.checks (person_hash, view_hash, agent_hash, started_by, request)
-         values ($1, $2, $3, $4, $5) returning id`,
-        [hash(person), hash(view), hash(agent), startedBy, asked],
+        `insert into public.checks (person_hash, view_hash, agent_hash, started_by, request, page_id)
+         values ($1, $2, $3, $4, $5, $6) returning id`,
+        [hash(person), hash(view), hash(agent), startedBy, asked, page],
       );
       await query(
         `insert into public.items (check_id, n, text, how_to_check)
@@ -279,16 +368,92 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
     },
 
     // The person's key is made and thrown away here, so an AI never holds the one key that can
-    // set "You checked it".
-    async startForAgent(request: unknown, visitor: string) {
-      const { view, agent, items } = await start("ai", request, visitor);
+    // set "You checked it". With a personal AI key the check goes on that person's private page,
+    // and only the page's link can tick it.
+    async startForAgent(request: unknown, visitor: string, aiKey?: string) {
+      const { view, agent, items } = await start("ai", request, visitor, aiKey);
       return { key: agent, view, items };
+    },
+
+    async checkAiKey(aiKey: unknown): Promise<void> {
+      await pageOfAiKey(aiKey);
+    },
+
+    async createPage(visitor: string) {
+      if (!settings().pasting) throw new ServiceError(503, "New AI keys are switched off for now.");
+      await sweep();
+      const full = await take([
+        { name: "visitor", who: `keys|${visitor}`, limit: LIMITS.keysPerVisitor },
+        { name: "keys", limit: LIMITS.keysPerDay },
+      ]);
+      if (full) {
+        const used =
+          full === "keys"
+            ? "Today's AI keys for everyone are used up."
+            : `This internet connection has made its ${LIMITS.keysPerVisitor} AI keys for today.`;
+        throw usedUp(`${used} You can make one again ${RESET_WORDS}.`);
+      }
+      const page = secret("o");
+      const aiKey = secret("k");
+      await db.query("insert into public.pages (page_hash, ai_hash) values ($1, $2)", [hash(page), hash(aiKey)]);
+      return { page, aiKey };
+    },
+
+    async readPage(key: unknown): Promise<Page> {
+      const page = await findPage(key);
+      const labels: Label[] = ["Shown", "Only claimed", "Not finished", "Not mentioned"];
+      const rows = await db.query(
+        `select c.id, left(c.request, 300) as title, c.created_at, c.finished_at,
+                ${labels.map((l) => `count(*) filter (where i.checked_at is null and i.label = '${l}') as "${l}"`).join(", ")},
+                count(i.checked_at) as "You checked it"
+         from public.checks c join public.items i on i.check_id = c.id
+         where c.page_id = $1 and c.expires_at > now()
+         group by c.id order by c.created_at desc, c.id desc`,
+        [page.id],
+      );
+      return {
+        keyWorks: new Date(page.key_expires_at) > new Date(),
+        keyExpiresAt: new Date(page.key_expires_at).toISOString(),
+        checks: rows.map((r) => {
+          const title = String(r.title).replace(/\s+/g, " ").trim();
+          return {
+            id: String(r.id),
+            title: title.length > 120 ? `${title.slice(0, 120).toWellFormed().trimEnd()}...` : title,
+            createdAt: new Date(r.created_at as string).toISOString(),
+            finished: r.finished_at !== null,
+            counts: Object.fromEntries(
+              [...labels, "You checked it" as const].map((l) => [l, Number(r[l])]),
+            ) as PageCheck["counts"],
+          };
+        }),
+      };
+    },
+
+    // The old key also gave out one key for each check it started. Those stop with it.
+    async replaceAiKey(key: unknown) {
+      const { id } = await findPage(key);
+      const aiKey = secret("k");
+      await db.transaction(async (query) => {
+        const changed = await query(
+          "update public.pages set ai_hash = $2, key_expires_at = now() + interval '30 days' where id = $1 returning id",
+          [id, hash(aiKey)],
+        );
+        if (changed.length === 0) throw new ServiceError(404, PAGE_NOT_FOUND);
+        // Not a one-way code of anything, so no key can ever match it.
+        await query("update public.checks set agent_hash = 'replaced ' || id where page_id = $1", [id]);
+      });
+      return { aiKey };
+    },
+
+    async deletePage(key: unknown): Promise<void> {
+      const { id } = await findPage(key);
+      await db.query("delete from public.pages where id = $1", [id]);
     },
 
     async read(key: unknown): Promise<State> {
       const { role, row } = await find(key);
       await db.query("delete from public.checks where expires_at <= now()");
-      return state(role, row, role === "person" ? (key as string) : undefined);
+      return state(role, row, role === "person" && row.page_id === null ? (key as string) : undefined);
     },
 
     async pasteReply(key: unknown, reply: unknown, visitor: string): Promise<State> {
@@ -296,7 +461,9 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       const said = text(reply, "the reply you got", LIMITS.text);
       if (otherAlphabet(said)) throw new ServiceError(422, ENGLISH_ONLY_REPLY);
       const { role, row } = await find(key);
-      if (role !== "person") throw new ServiceError(403, "Only the person who started this check can add a reply.");
+      if (role !== "person" || row.started_by !== "person") {
+        throw new ServiceError(403, "Only the person who started this check can add a reply.");
+      }
       const [taken] = await db.query<{ reply_reads: number }>(
         "update public.checks set reply_reads = reply_reads + 1 where id = $1 and reply_reads < $2 returning reply_reads",
         [row.id, LIMITS.repliesPerCheck],
@@ -413,12 +580,14 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
 
     async remove(key: unknown): Promise<void> {
       const { role, row } = await find(key);
-      if (!mayDelete(role, row.started_by)) {
+      if (!mayDelete(role, row)) {
         throw new ServiceError(
           403,
-          row.started_by === "ai"
-            ? "Only the AI that started this check can delete it, with its own key."
-            : "Only the person who started this check can delete it.",
+          row.page_id !== null
+            ? "Only the person can delete this check, from their private page."
+            : row.started_by === "ai"
+              ? "Only the AI that started this check can delete it, with its own key."
+              : "Only the person who started this check can delete it.",
         );
       }
       await db.query("delete from public.checks where id = $1", [row.id]);

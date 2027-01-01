@@ -1,0 +1,379 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { aiRoute } from "../lib/ai.ts";
+import { personalKey } from "../lib/http.ts";
+import { mcpRoute } from "../lib/mcp.ts";
+import { aiSetup } from "../lib/words.ts";
+import { setup } from "./helpers.ts";
+
+const BASE = "https://preview-x--did-i-get-it.amplify.app";
+process.env.SITE_ORIGIN = BASE;
+const status = (code: number) => (error: unknown) => (error as { status?: number }).status === code;
+const refused = (error: unknown) => status(403)(error) || status(404)(error);
+const SEEN = { label: "Not mentioned", quote: null, note: null };
+const messageOf = (work: Promise<unknown>) => work.then(() => "no error", (e: Error) => e.message);
+
+type Made = Awaited<ReturnType<typeof setup>>;
+
+// Calls one MCP tool, with the personal key in the header as an AI app sends it.
+async function tool({ service }: Made, name: string, args: unknown, key?: string) {
+  const response = await mcpRoute(service)(
+    new Request(`${BASE}/api/mcp`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...(key ? { authorization: `Bearer ${key}` } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    }),
+  );
+  const raw = await response.text();
+  const line = raw.split("\n").find((l) => l.startsWith("data:"));
+  const message = JSON.parse(line ? line.slice(5) : raw);
+  const text = message.result?.content[0].text;
+  return { status: response.status, error: message.error?.message, data: text ? JSON.parse(text) : null };
+}
+
+const web = ({ service }: Made, action: "start" | "report" | "finish" | "get" | "delete", key?: string, body?: unknown) =>
+  aiRoute(service, action)(
+    new Request(`${BASE}/api/ai/x`, {
+      method: body ? "POST" : "GET",
+      headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    }),
+  );
+
+test("the whole path: make a key, the AI reports over MCP, the person ticks a box", async () => {
+  const made = await setup();
+  const { service } = made;
+  const mine = await service.createPage("v");
+  assert.match(mine.page, /^o_/);
+  assert.match(mine.aiKey, /^k_/);
+
+  const first = (await tool(made, "start_check", { request: "First   job\nplease" }, mine.aiKey)).data;
+  await tool(made, "report_item", { key: first.key, item: 1, status: "done", evidence: "https://example.com/c" }, mine.aiKey);
+  await tool(made, "report_item", { key: first.key, item: 2, status: "done" }, mine.aiKey);
+  await tool(made, "finish_check", { key: first.key }, mine.aiKey);
+  assert.equal((await web(made, "start", mine.aiKey, { request: "Second job" })).status, 200);
+
+  const page = await service.readPage(mine.page);
+  assert.deepEqual(page.checks.map((c) => c.title), ["Second job", "First job please"]);
+  assert.deepEqual(page.checks[1].counts, {
+    Shown: 1, "Only claimed": 1, "Not finished": 0, "Not mentioned": 1, "You checked it": 0,
+  });
+  assert.deepEqual(page.checks.map((c) => c.finished), [false, true]);
+
+  const key = `${mine.page}.${page.checks[1].id}`;
+  const check = await service.read(key);
+  assert.deepEqual(
+    [check.role, check.startedBy, check.onPage, check.canCheck, check.canDelete, check.keys],
+    ["person", "ai", true, true, true, undefined],
+  );
+  const { label, quote, note } = check.items[0];
+  assert.equal((await service.setChecked(key, 1, true, { label, quote, note })).items[0].checked, true);
+  const { counts } = (await service.readPage(mine.page)).checks[1];
+  assert.deepEqual([counts["You checked it"], counts.Shown], [1, 0]);
+});
+
+test("the AI key cannot tick, read the private page, see its link, or delete", async () => {
+  const made = await setup();
+  const { service } = made;
+  const mine = await service.createPage("v");
+  const started = (await tool(made, "start_check", { request: "x" }, mine.aiKey)).data;
+  const view = started.page.split("#")[1];
+  const { id } = (await service.readPage(mine.page)).checks[0];
+
+  // Everything the AI holds, and everything it could build from it.
+  for (const held of [mine.aiKey, started.key, view, mine.aiKey.replace("k_", "o_"), started.key.replace("a_", "o_")]) {
+    await assert.rejects(service.readPage(held), status(404));
+    await assert.rejects(service.replaceAiKey(held), status(404));
+    await assert.rejects(service.deletePage(held), status(404));
+    for (const k of [held, `${held}.${id}`]) {
+      await assert.rejects(service.setChecked(k, 1, true, SEEN), refused);
+      await assert.rejects(service.remove(k), refused);
+      await assert.rejects(service.pasteReply(k, "All done", "v"), refused);
+    }
+  }
+  assert.match((await tool(made, "delete_check", { key: started.key }, mine.aiKey)).data.error, /from their private page/);
+  assert.equal((await web(made, "delete", started.key)).status, 403);
+  assert.equal((await web(made, "delete", mine.aiKey)).status, 403);
+
+  const seen = [
+    started,
+    (await tool(made, "get_check", { key: started.key }, mine.aiKey)).data,
+    (await tool(made, "report_item", { key: started.key, item: 1, status: "done" }, mine.aiKey)).data,
+    (await tool(made, "finish_check", { key: started.key }, mine.aiKey)).data,
+    await service.read(started.key),
+    await service.read(view),
+  ];
+  assert.doesNotMatch(JSON.stringify(seen), /o_[A-Za-z0-9_-]{43}|"p_/);
+  assert.equal((await service.readPage(mine.page)).checks.length, 1);
+});
+
+test("one person can never reach another person's checks", async () => {
+  const made = await setup();
+  const { service } = made;
+  const ana = await service.createPage("a");
+  const ben = await service.createPage("b");
+  await tool(made, "start_check", { request: "Ana's job" }, ana.aiKey);
+  const alone = await service.startForPerson("Nobody's page", "c");
+  const [{ id }] = (await service.readPage(ana.page)).checks;
+
+  assert.deepEqual((await service.readPage(ben.page)).checks, []);
+  for (const other of [id, "1", "2", "3"]) {
+    const key = `${ben.page}.${other}`;
+    await assert.rejects(service.read(key), status(404));
+    await assert.rejects(service.setChecked(key, 1, true, SEEN), status(404));
+    await assert.rejects(service.remove(key), status(404));
+  }
+  // A check that belongs to no page is out of reach too.
+  await assert.rejects(service.read(`${ana.page}.2`), status(404));
+  await service.deletePage(ben.page);
+  assert.equal((await service.readPage(ana.page)).checks.length, 1);
+  assert.equal((await service.read(alone.key)).request, "Nobody's page");
+});
+
+test("made-up page links and check numbers are refused, never an error", async () => {
+  const { service } = await setup();
+  const { page } = await service.createPage("v");
+  for (const bad of [page, `${page}.`, `${page}.0`, `${page}.-1`, `${page}.1 or 1=1`, `${page}.${"9".repeat(40)}`, `${page}.1.1`, `${page}x.1`]) {
+    await assert.rejects(service.read(bad), status(404));
+  }
+  for (const bad of [undefined, "", "o_", `${page}x`, `o_${"A".repeat(43)}`]) await assert.rejects(service.readPage(bad), status(404));
+});
+
+test("replacing the AI key stops the old one at once, for new checks and for open ones", async () => {
+  const made = await setup();
+  const { service, calls } = made;
+  const mine = await service.createPage("v");
+  const open = (await tool(made, "start_check", { request: "x" }, mine.aiKey)).data;
+  const { aiKey } = await service.replaceAiKey(mine.page);
+  assert.notEqual(aiKey, mine.aiKey);
+
+  assert.equal((await tool(made, "start_check", { request: "x" }, mine.aiKey)).status, 401);
+  assert.equal((await web(made, "start", mine.aiKey, { request: "x" })).status, 401);
+  assert.equal(calls.list, 1);
+  // The old key also gave out a key for each check. Those stop as well.
+  for (const key of [undefined, aiKey]) {
+    assert.match((await tool(made, "report_item", { key: open.key, item: 1, status: "done" }, key)).data.error, /not found/);
+  }
+  await assert.rejects(service.read(open.key), status(404));
+  // The read-only link and the person's own page go on working.
+  assert.equal((await service.read(open.page.split("#")[1])).role, "viewer");
+  assert.equal((await tool(made, "start_check", { request: "y" }, aiKey)).status, 200);
+  assert.equal((await service.readPage(mine.page)).checks.length, 2);
+});
+
+test("a key replaced or deleted while a list is being made puts nothing on the page", async () => {
+  for (const change of ["replaceAiKey", "deletePage"] as const) {
+    const { service, plan, db } = await setup();
+    const mine = await service.createPage("v");
+    plan.during = () => service[change](mine.page);
+    await assert.rejects(service.startForAgent("x", "v", mine.aiKey), status(401));
+    assert.equal((await db.query("select id from public.checks")).length, 0);
+  }
+});
+
+test("a wrong, replaced, out of date and deleted AI key all get the same answer, and spend nothing", async () => {
+  const made = await setup();
+  const { service, db, calls } = made;
+  const replaced = await service.createPage("a");
+  await service.replaceAiKey(replaced.page);
+  const deleted = await service.createPage("b");
+  await service.deletePage(deleted.page);
+  const old = await service.createPage("c");
+  // A page with a check stays open after its key stops, so this key is refused by its date alone.
+  await service.startForAgent("x", "v", old.aiKey);
+  await db.query("update public.pages set key_expires_at = now() - interval '1 second' where id = (select max(id) from public.pages)");
+
+  const answers = new Set<string>();
+  for (const key of ["k_short", "nonsense", `k_${"A".repeat(43)}`, replaced.aiKey, deleted.aiKey, old.aiKey]) {
+    const mcp = await tool(made, "start_check", { request: "x" }, key);
+    const api = await web(made, "start", key, { request: "x" });
+    answers.add(`${mcp.status} ${mcp.error}`).add(`${api.status} ${(await api.json()).error}`);
+  }
+  assert.equal(answers.size, 1, [...answers].join("\n"));
+  assert.match([...answers][0], /^401 /);
+  assert.equal(calls.list, 1);
+  assert.equal((await db.query("select used from public.usage where who = 'total'"))[0].used, 1);
+
+  const gone = `o_${"A".repeat(43)}`;
+  assert.equal(await messageOf(service.readPage(gone)), await messageOf(service.readPage(deleted.page)));
+  assert.equal(await messageOf(service.read(`${gone}.1`)), await messageOf(service.read(`${deleted.page}.1`)));
+});
+
+test("a wrong key never becomes a check with no owner, and a check's own key in the header changes nothing", async () => {
+  const header = (value?: string) => personalKey(new Request(BASE, { headers: value ? { authorization: value } : {} }));
+  assert.equal(header(), undefined);
+  for (const own of ["p", "v", "a"]) assert.equal(header(`Bearer ${own}_abc`), undefined);
+  assert.equal(header("Bearer k_abc"), "k_abc");
+  assert.equal(header("k_abc"), "k_abc");
+  assert.equal(header("Bearer k_abc extra"), "Bearer k_abc extra");
+
+  const made = await setup();
+  const own = (await tool(made, "start_check", { request: "x" })).data;
+  assert.equal((await tool(made, "get_check", { key: own.key }, own.key)).data.request, "x");
+  assert.equal((await tool(made, "start_check", { request: "y" }, own.key)).status, 200);
+  assert.deepEqual((await tool(made, "delete_check", { key: own.key })).data, { deleted: true });
+});
+
+test("only one-way codes are stored, for the page link and the key", async () => {
+  const { service, db } = await setup();
+  const mine = await service.createPage("9.9.9.9");
+  const { aiKey } = await service.replaceAiKey(mine.page);
+  await service.startForAgent("x", "9.9.9.9", aiKey);
+  const stored = JSON.stringify([
+    await db.query("select * from public.pages"),
+    await db.query("select * from public.checks"),
+    await db.query("select * from public.usage"),
+  ]);
+  for (const secret of [mine.page, mine.aiKey, aiKey, "9.9.9.9"]) assert.equal(stored.includes(secret), false);
+});
+
+test("keys are never logged, not even when the database fails", async (t) => {
+  const made = await setup();
+  const mine = await made.service.createPage("v");
+  const logged: unknown[] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => logged.push(...args));
+  await made.db.query("alter table public.pages rename to lost");
+  const answer = await tool(made, "start_check", { request: "x" }, mine.aiKey);
+  assert.equal(answer.status, 500);
+  assert.equal((await web(made, "start", mine.aiKey, { request: "x" })).status, 500);
+  assert.ok(logged.length > 0);
+  assert.equal(JSON.stringify([logged, answer]).includes(mine.aiKey), false);
+});
+
+test("a key is no way round the visitor's limit, whoever's key it is and however many there are", async () => {
+  const { service, calls, db } = await setup({ checksPerVisitor: 1 });
+  const one = await service.createPage("a");
+  const two = await service.createPage("a");
+  // One check a day is two readings. Each start is one.
+  await service.startForAgent("x", "9.9.9.9", one.aiKey);
+  await service.startForAgent("x", "9.9.9.9", two.aiKey);
+  for (const key of [one.aiKey, two.aiKey, undefined]) {
+    await assert.rejects(service.startForAgent("x", "9.9.9.9", key), status(429));
+  }
+  assert.equal(calls.list, 2);
+  assert.equal((await db.query("select used from public.usage where who = 'total'"))[0].used, 2);
+});
+
+test("a key has the same daily limit itself, so many connections cannot add up, and a refusal costs nobody", async () => {
+  const { service, calls, db } = await setup({ checksPerVisitor: 1 });
+  const mine = await service.createPage("v");
+  await service.startForAgent("x", "1.1.1.1", mine.aiKey);
+  await service.startForAgent("x", "2.2.2.2", mine.aiKey);
+  const used = () => db.query("select who, used from public.usage order by who");
+  const before = await used();
+  await assert.rejects(service.startForAgent("x", "3.3.3.3", mine.aiKey), /This AI key has used its 1 free check for today/);
+  // A new key for the same page does not start again at zero.
+  const { aiKey } = await service.replaceAiKey(mine.page);
+  await assert.rejects(service.startForAgent("x", "3.3.3.3", aiKey), status(429));
+  assert.deepEqual(await used(), before);
+  assert.equal(calls.list, 2);
+});
+
+test("the whole-site limit and the off switch hold for keys too", async () => {
+  const { service, settings, calls } = await setup({ checksPerDay: 1 });
+  const mine = await service.createPage("v");
+  await service.startForAgent("x", "a", mine.aiKey);
+  await service.startForAgent("x", "b", mine.aiKey);
+  await assert.rejects(service.startForAgent("x", "c", mine.aiKey), /for everyone are used up/);
+  assert.equal(calls.list, 2);
+  settings.pasting = false;
+  await assert.rejects(service.startForAgent("x", "d", mine.aiKey), status(503));
+  await assert.rejects(service.createPage("d"), status(503));
+  // What is already there can still be read and erased.
+  assert.equal((await service.readPage(mine.page)).checks.length, 2);
+  await service.deletePage(mine.page);
+});
+
+test("one visitor can make three keys a day, even all at once", async () => {
+  const { service, db } = await setup();
+  const all = await Promise.allSettled(Array.from({ length: 6 }, () => service.createPage("9.9.9.9")));
+  assert.equal(all.filter((r) => r.status === "fulfilled").length, 3);
+  assert.equal((await db.query("select id from public.pages")).length, 3);
+  assert.match(await messageOf(service.createPage("9.9.9.9")), /has made its 3 AI keys for today/);
+  await service.createPage("8.8.8.8");
+});
+
+test("30 days: the key stops, its checks keep their own 30 days, then everything is erased", async () => {
+  const { service, db } = await setup();
+  const mine = await service.createPage("v");
+  await service.startForAgent("x", "v", mine.aiKey);
+  const [{ days }] = await db.query("select extract(day from key_expires_at - created_at)::int as days from public.pages");
+  assert.equal(days, 30);
+
+  await db.query("update public.pages set key_expires_at = now() - interval '1 second'");
+  await assert.rejects(service.startForAgent("x", "v", mine.aiKey), status(401));
+  const late = await service.readPage(mine.page);
+  assert.deepEqual([late.keyWorks, late.checks.length], [false, 1]);
+
+  await db.query("update public.checks set expires_at = now() - interval '1 second'");
+  await assert.rejects(service.readPage(mine.page), status(404));
+  await assert.rejects(service.replaceAiKey(mine.page), status(404));
+  await service.createPage("v");
+  assert.equal((await db.query("select id from public.pages")).length, 1);
+  assert.equal((await db.query("select id from public.checks")).length, 0);
+});
+
+test("a new key gets its own 30 days, and no check is kept longer for it", async () => {
+  const { service, db } = await setup();
+  const mine = await service.createPage("v");
+  await service.startForAgent("x", "v", mine.aiKey);
+  const ends = async () => (await db.query("select expires_at from public.checks"))[0].expires_at;
+  const before = await ends();
+  await db.query("update public.pages set key_expires_at = now() + interval '1 day'");
+  await service.replaceAiKey(mine.page);
+  const [{ days }] = await db.query(
+    "select round(extract(epoch from key_expires_at - now()) / 86400)::int as days from public.pages",
+  );
+  assert.equal(days, 30);
+  assert.deepEqual(await ends(), before);
+});
+
+test("deleting everything erases the page, its checks and every link to them, and only those", async () => {
+  const { service, db } = await setup();
+  const mine = await service.createPage("v");
+  const a = await service.startForAgent("x", "v", mine.aiKey);
+  const other = await service.startForAgent("other", "v");
+  await service.deletePage(mine.page);
+  for (const key of [a.key, a.view, `${mine.page}.1`]) await assert.rejects(service.read(key), status(404));
+  await assert.rejects(service.readPage(mine.page), status(404));
+  assert.equal((await db.query("select * from public.pages")).length, 0);
+  assert.equal((await db.query("select distinct check_id from public.items")).length, 1);
+  assert.equal((await service.read(other.key)).request, "other");
+});
+
+test("the person can delete one check from their page", async () => {
+  const { service } = await setup();
+  const mine = await service.createPage("v");
+  await service.startForAgent("one", "v", mine.aiKey);
+  await service.startForAgent("two", "v", mine.aiKey);
+  const { checks } = await service.readPage(mine.page);
+  await service.remove(`${mine.page}.${checks[0].id}`);
+  assert.deepEqual((await service.readPage(mine.page)).checks.map((c) => c.title), ["one"]);
+});
+
+test("labels are no looser with a personal key", async () => {
+  const { service } = await setup();
+  const mine = await service.createPage("v");
+  const { key } = await service.startForAgent("x", "v", mine.aiKey);
+  assert.equal((await service.report(key, { item: 1, status: "done", evidence: "trust me, it works" })).label, "Only claimed");
+  assert.equal((await service.report(key, { item: 2, status: "not_done", evidence: "https://example.com" })).label, "Not finished");
+});
+
+test("the setup text holds the AI key in every form", () => {
+  const key = `k_${"B".repeat(43)}`;
+  const made = aiSetup(BASE, key);
+  assert.equal(
+    made.claudeCode,
+    `claude mcp add --transport http did-i-get-it ${BASE}/api/mcp --scope user --header "Authorization: Bearer ${key}"`,
+  );
+  assert.deepEqual(JSON.parse(made.json).mcpServers["did-i-get-it"], {
+    type: "http",
+    url: `${BASE}/api/mcp`,
+    headers: { Authorization: `Bearer ${key}` },
+  });
+  assert.ok(made.curl.includes(`${BASE}/api/ai/start`) && made.curl.includes(`Bearer ${key}`));
+});

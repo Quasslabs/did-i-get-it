@@ -12,7 +12,7 @@ Paste what you asked for, then the reply. You get your own list back with one ma
 | Not mentioned | You asked for it and they said nothing about it |
 | You checked it | You looked yourself and ticked it. Nobody else can set this one |
 
-Each item comes with one simple check to try and a polite message to send. It is made for people who ask for work and cannot check it by reading code. An AI can also report its own work, over MCP or a web API.
+Each item comes with one simple check to try and a polite message to send. It is made for people who ask for work and cannot check it by reading code. An AI can also report its own work, over MCP or a web API. On `/connect` you can make one key for your AI app, with no account, and see every check it makes on a private page.
 
 Built for the AWS Amplify Your Ideas competition with Next.js on AWS Amplify, Amplify's Postgres, and Claude Haiku 4.5 on Amazon Bedrock. The AWS Agent Toolkit's `aws-amplify` skill was used to build it: see [docs/toolkit-proof.md](docs/toolkit-proof.md).
 
@@ -54,6 +54,8 @@ aws amplifygen3 deploy -e preview                       # settings are read by t
 
 All settings are listed at the top of [amplify.jsonc](amplify.jsonc).
 
+To update a copy that is already online, deploy again. The deploy also runs new database migrations. Personal AI keys need no new settings.
+
 | Folder | What is in it |
 |---|---|
 | `app/` | Pages and API routes |
@@ -68,6 +70,21 @@ To score a set with the real model: `PAIRS=pairs-e node eval/run.ts model <model
 A check is two model calls, one for the request and one for the reply. On the last 24 conversations it averaged $0.0064. That is the model only.
 
 The largest check allowed can cost about $0.11, and a long English one about $0.04. These limits hold it there: 12,000 characters and 20,000 bytes for each text, 3,000 tokens for each answer, and a second try only for short texts. `CHECKS_PER_DAY` and `CHECKS_PER_VISITOR` limit how many can run.
+
+## One key for your AI app
+
+`/connect` makes two separate random values, with no account:
+
+| | Starts with | Who holds it | What it can do |
+|---|---|---|---|
+| Private page link | `o_` | The person | Read every check on the page, tick boxes, replace the AI key, delete one check or everything |
+| AI key | `k_` | The AI app, as `Authorization: Bearer` | Start checks that land on that page |
+
+- A check started with the AI key comes back with its own `a_` key, which can report on that check and read it. It cannot tick or delete.
+- The server decides all of this. Neither value can be worked out from the other, and only SHA-256 codes of them are stored.
+- Replacing the key stops the old one at once, together with the `a_` keys of the checks it started. A wrong, replaced, out of date or deleted key gets the same answer, a 401.
+- A check started with the key counts for the visitor, for the key and for the whole site, and stops at whichever limit comes first. One visitor can make 3 keys a day, and everyone together 500.
+- The key works for 30 days and a new one gets its own 30. Each check closes 30 days after it started. The page closes when its key and all its checks have.
 
 ## The model
 
@@ -88,7 +105,7 @@ English only. The rules look for English words such as "not" and "later", and Ha
 
 ## Privacy
 
-No accounts. Pasted text is sent to an AI model on Amazon Web Services and stored, and the people who run the site could read it. Each check has its own long random links: a private one, one to share that can only read, and one for an AI that can report but never tick. Checks close after 30 days and can be deleted at any time. A backup can keep one for about a day longer. The server never opens a link that somebody pasted.
+No accounts. Checks made with one AI key are stored together as one page, with no name or address. Pasted text is sent to an AI model on Amazon Web Services and stored, and the people who run the site could read it. Each check has its own long random links: a private one, one to share that can only read, and one for an AI that can report but never tick. Checks close after 30 days and can be deleted at any time. A backup can keep one for about a day longer. The server never opens a link that somebody pasted.
 
 ## License
 

@@ -56,9 +56,15 @@ export function Check() {
         <h1 className="big">Deleted.</h1>
         <p>The text and the list are gone. A backup can keep them for about a day longer.</p>
         <p>
-          <a className="button" href="/">
-            Start a new check
-          </a>
+          {state?.onPage ? (
+            <a className="button" href={`/mine#${key!.split(".")[0]}`}>
+              All my checks
+            </a>
+          ) : (
+            <a className="button" href="/">
+              Start a new check
+            </a>
+          )}
         </p>
       </main>
     );
@@ -83,6 +89,8 @@ export function Check() {
   }
 
   const yours = state.role === "person";
+  // On a private page the AI started the check and reports on it, so there is no reply to paste.
+  const mine = yours && state.onPage ? `/mine#${key!.split(".")[0]}` : "";
   const origin = window.location.origin;
 
   const replyForm = (
@@ -138,7 +146,7 @@ export function Check() {
   return (
     <main className="wrap sheet">
       <div>
-        {yours && !state.reply && replyForm}
+        {yours && !mine && !state.reply && replyForm}
         {error && !replyFailed && (
           <p className="error" role="alert" style={{ marginBottom: "1rem" }}>
             {error}
@@ -163,6 +171,15 @@ export function Check() {
       </div>
 
       <div className="side">
+        {mine && (
+          <section>
+            <h2>Keep this page to yourself</h2>
+            <p>Your AI started this check. This address opens your private page too, so do not share it.</p>
+            <a className="button" href={mine}>
+              All my checks
+            </a>
+          </section>
+        )}
         {yours && state.keys && (
           <>
             <section>
@@ -228,9 +245,11 @@ export function Check() {
             <h2>Deleting this check</h2>
             <p>
               {state.role === "viewer" && "This link can only read. "}
-              {state.startedBy === "ai"
+              {state.startedBy === "ai" && !state.onPage
                 ? "To erase the check, ask the AI that started it to delete it. If that AI no longer has its key, nobody can erase it early."
-                : "To erase the check, ask the person who started it."}{" "}
+                : state.onPage
+                  ? "To erase the check, ask the person it was made for. They can delete it from their private page."
+                  : "To erase the check, ask the person who started it."}{" "}
               If nobody does, it closes on{" "}
               {new Date(state.expiresAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}.
             </p>

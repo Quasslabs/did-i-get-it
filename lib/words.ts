@@ -84,6 +84,24 @@ Your AI key: ${key}
 If you cannot use MCP, use the web API described at ${origin}/connect`;
 }
 
+// What a person copies into their own AI app. The Claude Code command was checked against
+// https://code.claude.com/docs/en/mcp on 2027-01-01. --header takes a list, so it goes last.
+export function aiSetup(origin: string, key: string) {
+  const url = `${origin}/api/mcp`;
+  const headers = { Authorization: `Bearer ${key}` };
+  return {
+    claudeCode: `claude mcp add --transport http did-i-get-it ${url} --scope user --header "Authorization: Bearer ${key}"`,
+    json: JSON.stringify({ mcpServers: { "did-i-get-it": { type: "http", url, headers } } }, null, 2),
+    curl: `curl -X POST ${origin}/api/ai/start \\
+  -H "Authorization: Bearer ${key}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"request": "Add a contact form and change the phone number."}'`,
+  };
+}
+
+export const ASK_YOUR_AI =
+  "When you finish work for me, use did-i-get-it. Call start_check with my request, word for word. Call report_item for every item, with a link, a file name or a test result I can look at. Then call finish_check.";
+
 export const freeChecks = (n: number, when = "a day") => `${n} free ${n === 1 ? "check" : "checks"} ${when}`;
 
 // The server says "midnight UTC". A page can say it in the visitor's own time.
