@@ -243,7 +243,7 @@ test("keys are not stored, and guesses are refused", async () => {
   const { key } = await service.startForPerson("x", "v");
   const { keys } = await service.read(key);
   const stored = JSON.stringify(await db.query("select * from public.checks"));
-  for (const k of [key, keys!.agent, keys!.view]) assert.equal(stored.includes(k), false);
+  for (const k of [key, keys!.agent!, keys!.view]) assert.equal(stored.includes(k), false);
   for (const bad of [undefined, "", "p_x", key.replace("p_", "a_"), key.replace("p_", "v_"), `${key}'--`]) {
     await assert.rejects(service.read(bad), status(404));
   }

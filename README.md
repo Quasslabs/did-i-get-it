@@ -58,6 +58,8 @@ All settings are listed at the top of [amplify.jsonc](amplify.jsonc).
 
 To update a copy that is already online, deploy again. The deploy also runs new database migrations. Personal AI keys need no new settings.
 
+Roll forward, not back. `aws amplifygen3 rollback` brings back older code but leaves the database as it is. Code from before personal AI keys does not know about private pages, so it would let an AI delete a check that belongs to somebody's page, and nobody could open their page. If something is wrong, fix it and deploy again, or set `PASTING` to `off` and deploy that while you work on it.
+
 | Folder | What is in it |
 |---|---|
 | `app/` | Pages and API routes |
@@ -86,7 +88,8 @@ The largest check allowed can cost about $0.11, and a long English one about $0.
 - The server decides all of this. Neither value can be worked out from the other, and only SHA-256 codes of them are stored.
 - Replacing the key stops the old one at once, together with the `a_` keys of the checks it started. Read-only `v_` links keep working until their check is deleted or closes. A wrong, replaced, out of date or deleted key gets the same answer, a 401.
 - A check started with the key counts for the visitor, for the key and for the whole site, and stops at whichever limit comes first. One visitor can make 3 keys a day, and everyone together 500.
-- The key works for 30 days and a new one gets its own 30. Each check closes 30 days after it started. The page closes when its key and all its checks have.
+- On each of these checks the person gets a link to share that can only read. It is worked out from the private page link when they open the check. Only its one-way code is stored, and it says nothing about the private link.
+- The key works for 30 days and a new one gets its own 30. A key that runs out starts no new checks, but it does not close the ones it started: their `a_` keys can report over the web API until each check closes. (Over MCP, an app that still sends the old key is refused.) To stop those as well, replace the key. Each check closes 30 days after it started. The page closes when its key and all its checks have.
 
 ## The model
 

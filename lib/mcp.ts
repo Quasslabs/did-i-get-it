@@ -7,7 +7,10 @@ import { ServiceError, type Service } from "./service.ts";
 const key = z.string().describe("The key for this check. It starts with a_");
 
 const refuse = (id: unknown, message: string, status: number) =>
-  Response.json({ jsonrpc: "2.0", id: id ?? null, error: { code: -32600, message } }, { status });
+  Response.json(
+    { jsonrpc: "2.0", id: id ?? null, error: { code: -32600, message } },
+    { status, headers: { "Cache-Control": "no-store" } },
+  );
 
 export function mcpRoute(service: Service) {
   return async (request: Request): Promise<Response> => {

@@ -24,4 +24,11 @@ export async function call<T>(path: string, options: { method?: string; key?: st
   );
 }
 
+// The key sits after the # in the address, which browsers never send to a server or a log.
+export const keyInAddress = () => window.location.hash.slice(1);
+
+// An answer only counts while the address is still the one it was asked for. Otherwise one page's
+// content could be shown above another page's boxes and delete button.
+export const stillAt = (asked: string) => keyInAddress() === asked;
+
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong.");

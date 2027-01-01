@@ -52,7 +52,8 @@ export type State = {
   canDelete: boolean;
   // Started with a personal AI key, so it is on that person's private page.
   onPage: boolean;
-  keys?: { view: string; agent: string };
+  // What only the person may see. A check on a private page has no key to hand to an AI.
+  keys?: { view: string; agent?: string };
 };
 
 export type PageCheck = {
@@ -85,6 +86,10 @@ const derive = (from: string, prefix: "v" | "a") =>
   `${prefix}_${createHmac("sha256", from).update(prefix).digest("base64url")}`;
 const agentKey = (person: string) => derive(person, "a");
 const viewKey = (agent: string) => derive(agent, "v");
+// The link to share for a check on a private page. It is worked out again from the page's link each
+// time the person opens the check, so it never has to be stored, and it gives nothing back.
+const shareKey = (page: string, id: string | number) =>
+  `v_${createHmac("sha256", page).update(`share ${id}`).digest("base64url")}`;
 const KEY = /^([pva])_[A-Za-z0-9_-]{43}$/;
 
 // A private page (o_) and its AI key (k_) are two separate random values, so neither gives the
@@ -119,7 +124,9 @@ const NOT_FOUND =
 const PAGE_NOT_FOUND =
   "This private page was not found. The link may be incomplete, or the page was deleted or has closed.";
 // One answer for every reason, so a guess learns nothing.
-const BAD_AI_KEY = "This AI key does not work. It may be mistyped, replaced, out of date or deleted.";
+const BAD_AI_KEY =
+  "This AI key does not work. It may be mistyped, replaced, out of date or deleted. " +
+  'Send your key as "Authorization: Bearer k_...", or remove that header if you have no personal key.';
 
 // Mostly letters from another alphabet. Told apart here, before anything is spent. Languages
 // that share our alphabet are told apart by the model.
@@ -302,18 +309,22 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
     }
     const kind = typeof key === "string" ? KEY.exec(key)?.[1] : undefined;
     if (!kind) throw new ServiceError(404, NOT_FOUND);
-    const [column, role] = (
-      { p: ["person_hash", "person"], v: ["view_hash", "viewer"], a: ["agent_hash", "agent"] } as const
+    const [matches, role] = (
+      {
+        p: ["person_hash = $1", "person"],
+        v: ["(view_hash = $1 or share_hash = $1)", "viewer"],
+        a: ["agent_hash = $1", "agent"],
+      } as const
     )[kind as "p" | "v" | "a"];
     const [row] = await query<CheckRow>(
-      `select * from public.checks where ${column} = $1 and expires_at > now()${lock ? " for update" : ""}`,
+      `select * from public.checks where ${matches} and expires_at > now()${lock ? " for update" : ""}`,
       [hash(key as string)],
     );
     if (!row) throw new ServiceError(404, NOT_FOUND);
     return { role, row };
   }
 
-  async function state(role: Role, row: CheckRow, personKey?: string): Promise<State> {
+  async function state(role: Role, row: CheckRow, keys?: State["keys"]): Promise<State> {
     const rows = await db.query(
       "select * from public.items where check_id = $1 order by n",
       [row.id],
@@ -347,7 +358,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
       canCheck: role === "person",
       canDelete: mayDelete(role, row),
       onPage: row.page_id !== null,
-      ...(personKey ? { keys: { view: viewKey(agentKey(personKey)), agent: agentKey(personKey) } } : {}),
+      ...(keys ? { keys } : {}),
     };
   }
 
@@ -488,7 +499,12 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
     async read(key: unknown): Promise<State> {
       const { role, row } = await find(key);
       await db.query("delete from public.checks where expires_at <= now()");
-      return state(role, row, role === "person" && row.page_id === null ? (key as string) : undefined);
+      if (role !== "person") return state(role, row);
+      const person = key as string;
+      if (row.page_id === null) return state(role, row, { view: viewKey(agentKey(person)), agent: agentKey(person) });
+      const view = shareKey(person.split(".")[0], row.id);
+      await db.query("update public.checks set share_hash = $2 where id = $1 and share_hash is null", [row.id, hash(view)]);
+      return state(role, row, { view });
     },
 
     async pasteReply(key: unknown, reply: unknown, visitor: string): Promise<State> {

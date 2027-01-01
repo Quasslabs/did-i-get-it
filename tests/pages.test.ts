@@ -70,7 +70,7 @@ test("the whole path: make a key, the AI reports over MCP, the person ticks a bo
   const key = `${mine.page}.${page.checks[1].id}`;
   const check = await service.read(key);
   assert.deepEqual(
-    [check.role, check.startedBy, check.onPage, check.canCheck, check.canDelete, check.keys],
+    [check.role, check.startedBy, check.onPage, check.canCheck, check.canDelete, check.keys!.agent],
     ["person", "ai", true, true, true, undefined],
   );
   const { label, quote, note } = check.items[0];
@@ -529,4 +529,54 @@ test("locks are taken in one order: the page, then the answer, then the check", 
   await service.replaceAiKey(mine.page);
   assert.equal(said.some((sql) => sql.includes("pg_advisory")), false);
   order("update public.pages", "update public.checks");
+});
+
+test("review L2: a check on a private page has a link to share that can only read", async () => {
+  const made = await setup();
+  const { service, db } = made;
+  const mine = await service.createPage("v");
+  const started = await service.startForAgent("x", "v", mine.aiKey);
+  const other = await service.startForAgent("y", "v", mine.aiKey);
+  const checks = (await service.readPage(mine.page)).checks;
+  const key = `${mine.page}.${checks[1].id}`;
+  const state = await service.read(key);
+  const share = state.keys!.view;
+  assert.match(share, /^v_[A-Za-z0-9_-]{43}$/);
+  assert.equal(state.keys!.agent, undefined);
+  // The same link every time, and another one for another check.
+  assert.equal((await service.read(key)).keys!.view, share);
+  assert.notEqual((await service.read(`${mine.page}.${checks[0].id}`)).keys!.view, share);
+
+  const shared = await service.read(share);
+  assert.deepEqual([shared.request, shared.role, shared.canCheck, shared.canDelete, shared.keys], ["x", "viewer", false, false, undefined]);
+  await assert.rejects(service.setChecked(share, 1, true, SEEN), status(403));
+  await assert.rejects(service.remove(share), status(403));
+  await assert.rejects(service.report(share, { item: 1, status: "done" }), status(403));
+  await assert.rejects(service.readPage(share), status(404));
+  // Nobody else is shown it, it is not stored, and it does not give the page away.
+  for (const held of [started.key, started.view, share]) {
+    assert.equal(JSON.stringify(await service.read(held)).includes(share), false);
+  }
+  assert.equal(JSON.stringify(await db.query("select * from public.checks")).includes(share), false);
+  assert.equal(JSON.stringify(shared).includes(mine.page), false);
+
+  // It goes on working after the AI key is replaced, and stops with the check.
+  await service.replaceAiKey(mine.page);
+  assert.equal((await service.read(share)).request, "x");
+  await service.remove(key);
+  await assert.rejects(service.read(share), status(404));
+  assert.equal((await service.read(other.view)).request, "y");
+});
+
+test("the 401 says what to do, and is never kept by a cache", async () => {
+  const { service } = await setup();
+  const response = await mcpRoute(service)(
+    new Request(`${BASE}/api/mcp`, { method: "POST", headers: { authorization: "Bearer wrong" }, body: "{}" }),
+  );
+  assert.equal(response.status, 401);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.match(
+    (await response.json()).error.message,
+    /Send your key as "Authorization: Bearer k_\.\.\.", or remove that header if you have no personal key\.$/,
+  );
 });

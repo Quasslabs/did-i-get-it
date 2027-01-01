@@ -73,7 +73,7 @@ test("delete_check erases an AI's own check, and never one a person started or a
   assert.equal((await tool("get_check", { key })).isError, true);
 
   const person = (await service.startForPerson("x", "v")).key;
-  const agent = (await service.read(person)).keys!.agent;
+  const agent = (await service.read(person)).keys!.agent!;
   assert.match((await tool("delete_check", { key: agent })).data.error, /Only the person/);
   assert.equal((await service.read(person)).items.length, 3);
 

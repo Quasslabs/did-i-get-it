@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { LIMITS } from "../../lib/limits.ts";
 import type { State } from "../../lib/service.ts";
 import { aiInstructions } from "../../lib/words.ts";
-import { call, messageOf } from "../call.ts";
+import { call, keyInAddress, messageOf, stillAt } from "../call.ts";
 import { CopyButton, Slip, Source } from "../slip.tsx";
 
 export function Check() {
@@ -17,16 +17,20 @@ export function Check() {
   const [reply, setReply] = useState("");
   const [gone, setGone] = useState(false);
 
-  // The key sits after the # in the address, which browsers never send to a server or a log.
+  // Another link in the same tab is another check, so nothing of the last one stays.
   const load = useCallback(async () => {
-    const found = window.location.hash.slice(1);
+    const found = keyInAddress();
     setKey(found);
     setState(null);
     setError("");
+    setBusy("");
+    setReply("");
+    setGone(false);
     try {
-      setState(await call<State>("/api/check", { key: found || "none" }));
+      const answer = await call<State>("/api/check", { key: found || "none" });
+      if (stillAt(found)) setState(answer);
     } catch (e) {
-      setError(messageOf(e));
+      if (stillAt(found)) setError(messageOf(e));
     }
   }, []);
   useEffect(() => {
@@ -35,18 +39,23 @@ export function Check() {
     return () => window.removeEventListener("hashchange", load);
   }, [load]);
 
-  async function run(what: string, work: () => Promise<State>) {
+  // True when it worked, false when it did not, and nothing when another check is open by now.
+  async function run(what: string, work: (key: string) => Promise<State>): Promise<boolean | undefined> {
+    const asked = key!;
     setBusy(what);
     setError("");
     setReplyFailed(what === "reply");
     try {
-      setState(await work());
+      const answer = await work(asked);
+      if (!stillAt(asked)) return;
+      setState(answer);
+      setBusy("");
       return true;
     } catch (e) {
+      if (!stillAt(asked)) return;
       setError(messageOf(e));
-      return false;
-    } finally {
       setBusy("");
+      return false;
     }
   }
 
@@ -103,8 +112,8 @@ export function Check() {
           setReplyFailed(true);
           return setError("Paste their reply first.");
         }
-        const ok = await run("reply", () =>
-          call<State>("/api/check/reply", { method: "POST", key: key!, body: { reply } }),
+        const ok = await run("reply", (key) =>
+          call<State>("/api/check/reply", { method: "POST", key, body: { reply } }),
         );
         if (ok) {
           setReply("");
@@ -160,9 +169,12 @@ export function Check() {
             state.canCheck
               ? async ({ n, label, quote, note }, checked) => {
                   const body = { n, checked, seen: { label, quote, note } };
-                  const ok = await run("tick", () => call<State>("/api/check/items", { method: "POST", key: key!, body }));
+                  const ok = await run("tick", (key) => call<State>("/api/check/items", { method: "POST", key, body }));
                   // The item may have changed, so show what is there now and keep the message.
-                  if (!ok) await call<State>("/api/check", { key: key! }).then(setState, () => {});
+                  if (ok === false) {
+                    const now = await call<State>("/api/check", { key: key! }).catch(() => null);
+                    if (now && stillAt(key!)) setState(now);
+                  }
                 }
               : undefined
           }
@@ -171,42 +183,52 @@ export function Check() {
       </div>
 
       <div className="side">
-        {mine && (
-          <section>
-            <h2>Keep this page to yourself</h2>
-            <p>Your AI started this check. This address opens your private page too, so do not share it.</p>
-            <a className="button" href={mine}>
-              All my checks
-            </a>
-          </section>
-        )}
         {yours && state.keys && (
           <>
-            <section>
-              <h2>Keep this page to yourself</h2>
-              <p>
-                Bookmark it now. This address is the only way back to your copy, and anyone who has it can tick boxes
-                and delete the check.
-              </p>
-              <CopyButton text={window.location.href}>Copy my private link</CopyButton>
-            </section>
+            {mine ? (
+              <section>
+                <h2>Never share this address</h2>
+                <p>
+                  <strong>It opens your whole private page,</strong> with every check on it. Anyone who has it can tick
+                  boxes and delete everything. To show somebody this check, use the link to share below.
+                </p>
+                <a className="button" href={mine}>
+                  All my checks
+                </a>
+              </section>
+            ) : (
+              <section>
+                <h2>Keep this page to yourself</h2>
+                <p>
+                  Bookmark it now. This address is the only way back to your copy, and anyone who has it can tick boxes
+                  and delete the check.
+                </p>
+                <CopyButton text={window.location.href}>Copy my private link</CopyButton>
+              </section>
+            )}
             <section>
               <h2>Share a copy</h2>
-              <p>The shared copy is pink. People can read all of it, including both texts, but cannot change it.</p>
+              <p>
+                The shared copy is pink. People can read all of it, including{" "}
+                {mine ? "the request your AI sent" : "both texts"}, but cannot change it
+                {mine ? " or see your other checks" : ""}.
+              </p>
               <CopyButton text={`${origin}/check#${state.keys.view}`}>Copy the link to share</CopyButton>
             </section>
-            <section>
-              <h2>Let your AI report here</h2>
-              <p>
-                If an AI does the work, give it these instructions. Its key can report items but cannot tick a
-                box.
-              </p>
-              <details>
-                <summary>Show the instructions</summary>
-                <p className="key">{aiInstructions(origin, state.keys.agent)}</p>
-              </details>
-              <CopyButton text={aiInstructions(origin, state.keys.agent)}>Copy the instructions</CopyButton>
-            </section>
+            {state.keys.agent && (
+              <section>
+                <h2>Let your AI report here</h2>
+                <p>
+                  If an AI does the work, give it these instructions. Its key can report items but cannot tick a
+                  box.
+                </p>
+                <details>
+                  <summary>Show the instructions</summary>
+                  <p className="key">{aiInstructions(origin, state.keys.agent)}</p>
+                </details>
+                <CopyButton text={aiInstructions(origin, state.keys.agent)}>Copy the instructions</CopyButton>
+              </section>
+            )}
           </>
         )}
         <Source state={state} />
@@ -214,7 +236,7 @@ export function Check() {
           <section>
             <h2>Delete this check</h2>
             <p>
-              This erases both texts and the list for everyone who has a link. It cannot be undone. If you do nothing,
+              This erases {mine ? "the request" : "both texts"} and the list for everyone who has a link. It cannot be undone. If you do nothing,
               it closes on{" "}
               {new Date(state.expiresAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}.
             </p>
@@ -224,13 +246,16 @@ export function Check() {
               disabled={busy !== ""}
               onClick={async () => {
                 if (!window.confirm("Delete this check for good?")) return;
+                const asked = key!;
                 setBusy("delete");
                 setError("");
                 setReplyFailed(false);
                 try {
-                  await call("/api/check", { method: "DELETE", key: key! });
+                  await call("/api/check", { method: "DELETE", key: asked });
+                  if (!stillAt(asked)) return;
                   setGone(true);
                 } catch (e) {
+                  if (!stillAt(asked)) return;
                   setError(messageOf(e));
                 }
                 setBusy("");
