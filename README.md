@@ -82,7 +82,7 @@ The largest check allowed can cost about $0.11, and a long English one about $0.
 
 - A check started with the AI key comes back with its own `a_` key, which can report on that check and read it. It cannot tick or delete.
 - The server decides all of this. Neither value can be worked out from the other, and only SHA-256 codes of them are stored.
-- Replacing the key stops the old one at once, together with the `a_` keys of the checks it started. A wrong, replaced, out of date or deleted key gets the same answer, a 401.
+- Replacing the key stops the old one at once, together with the `a_` keys of the checks it started. Read-only `v_` links keep working until their check is deleted or closes. A wrong, replaced, out of date or deleted key gets the same answer, a 401.
 - A check started with the key counts for the visitor, for the key and for the whole site, and stops at whichever limit comes first. One visitor can make 3 keys a day, and everyone together 500.
 - The key works for 30 days and a new one gets its own 30. Each check closes 30 days after it started. The page closes when its key and all its checks have.
 

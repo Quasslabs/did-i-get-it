@@ -50,6 +50,7 @@ export function MakeKey({ open }: { open: boolean }) {
       <div className="slip">
         <p className="copyname">
           <span>1. For you only</span>
+          <span>Shown once</span>
         </p>
         <h3 className="update" ref={heading} tabIndex={-1}>
           Your private page
@@ -71,6 +72,7 @@ export function MakeKey({ open }: { open: boolean }) {
       <div className="slip shared">
         <p className="copyname">
           <span>2. For your AI</span>
+          <span>Shown once</span>
         </p>
         <h3 className="update">Your AI key</h3>
         <AiKey aiKey={made.aiKey} />

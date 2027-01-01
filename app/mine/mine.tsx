@@ -18,6 +18,10 @@ export function Mine() {
   const [error, setError] = useState("");
   const [gone, setGone] = useState(false);
 
+  // An answer only counts while the address is still the one it was asked for. Otherwise one
+  // page's checks could be shown above another page's delete button.
+  const still = (asked: string) => window.location.hash.slice(1) === asked;
+
   // The key sits after the # in the address, which browsers never send to a server or a log.
   const load = useCallback(async () => {
     const found = window.location.hash.slice(1);
@@ -25,8 +29,11 @@ export function Mine() {
     setError("");
     setBusy("load");
     try {
-      setPage(await call<Page>("/api/mine", { key: found || "none" }));
+      const answer = await call<Page>("/api/mine", { key: found || "none" });
+      if (!still(found)) return;
+      setPage(answer);
     } catch (e) {
+      if (!still(found)) return;
       setError(messageOf(e));
     }
     setBusy("");
@@ -50,9 +57,9 @@ export function Mine() {
     try {
       await work();
     } catch (e) {
-      setError(messageOf(e));
+      if (still(key)) setError(messageOf(e));
     }
-    setBusy("");
+    if (still(key)) setBusy("");
   }
 
   if (gone) {
@@ -156,7 +163,8 @@ export function Mine() {
               ? `It works until ${day(page.keyExpiresAt)}.`
               : "It is out of date. Replace it to go on using this page."}{" "}
             We cannot show it again. If you lost it or somebody else got it, replace it. The old key stops at once, and so
-            does any report your AI has not finished.
+            does any report your AI has not finished. Read-only links to checks it already made keep working. Delete a
+            check to stop its link.
           </p>
           <button
             type="button"
@@ -165,8 +173,10 @@ export function Mine() {
               if (!window.confirm("Replace the AI key? The old one stops working at once.")) return;
               void run("replace", async () => {
                 const { aiKey } = await call<{ aiKey: string }>("/api/mine/key", { method: "POST", key });
+                if (!still(key)) return;
                 setNewKey(aiKey);
-                setPage(await call<Page>("/api/mine", { key }));
+                const answer = await call<Page>("/api/mine", { key });
+                if (still(key)) setPage(answer);
               });
             }}
           >
@@ -194,7 +204,7 @@ export function Mine() {
               if (!window.confirm("Delete this page and every check on it for good?")) return;
               void run("delete", async () => {
                 await call("/api/mine", { method: "DELETE", key });
-                setGone(true);
+                if (still(key)) setGone(true);
               });
             }}
           >

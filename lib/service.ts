@@ -159,7 +159,10 @@ function text(value: unknown, what: string, max: number): string {
 export function createService(db: Db, model: Model, settings: () => Settings = settingsFromEnv) {
   async function sweep() {
     await db.query("delete from public.checks where expires_at <= now()");
-    await db.query(`delete from public.pages p where not ${PAGE_OPEN}`);
+    // An hour late on purpose: a check started in a key's last second may not be visible here yet.
+    await db.query(
+      `delete from public.pages p where p.key_expires_at < now() - interval '1 hour' and not ${PAGE_OPEN}`,
+    );
     await db.query("delete from public.usage where day < (now() at time zone 'utc')::date");
     await db.query("delete from public.day_salts where day < (now() at time zone 'utc')::date");
   }
@@ -440,7 +443,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
         );
         if (changed.length === 0) throw new ServiceError(404, PAGE_NOT_FOUND);
         // Not a one-way code of anything, so no key can ever match it.
-        await query("update public.checks set agent_hash = 'replaced ' || id where page_id = $1", [id]);
+        await query("update public.checks set agent_hash = 'replaced ' || id where page_id = $1 and expires_at > now()", [id]);
       });
       return { aiKey };
     },
@@ -572,9 +575,12 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
     },
 
     async finish(key: unknown): Promise<{ state: State; view: string }> {
-      const { role, row } = await find(key);
-      if (role !== "agent") throw new ServiceError(403, "Use the AI key to finish a report.");
-      await db.query("update public.checks set finished_at = coalesce(finished_at, now()) where id = $1", [row.id]);
+      await db.transaction(async (query) => {
+        // Held until it is done, so a key that was just replaced can no longer finish anything.
+        const { role, row } = await find(key, query, true);
+        if (role !== "agent") throw new ServiceError(403, "Use the AI key to finish a report.");
+        await query("update public.checks set finished_at = coalesce(finished_at, now()) where id = $1", [row.id]);
+      });
       return { state: await this.read(key), view: viewKey(key as string) };
     },
 

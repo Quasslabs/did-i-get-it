@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inspect } from "node:util";
 import { aiRoute } from "../lib/ai.ts";
-import { personalKey } from "../lib/http.ts";
+import { answer, personalKey } from "../lib/http.ts";
 import { mcpRoute } from "../lib/mcp.ts";
+import { createService } from "../lib/service.ts";
 import { aiSetup } from "../lib/words.ts";
 import { setup } from "./helpers.ts";
 
@@ -175,6 +177,27 @@ test("a key replaced or deleted while a list is being made puts nothing on the p
   }
 });
 
+test("review D1: a finish that was under way when the key was replaced changes nothing", async () => {
+  const made = await setup();
+  const mine = await made.service.createPage("v");
+  const { key } = await made.service.startForAgent("x", "v", mine.aiKey);
+  const finishedAt = async () => (await made.db.query("select finished_at from public.checks"))[0].finished_at;
+  // The key is replaced right after the first lookup that does not hold the check.
+  let atReplacement: unknown;
+  const query = async (sql: string, params?: unknown[]) => {
+    const rows = await made.db.query(sql, params);
+    if (atReplacement === undefined && sql.startsWith("select * from public.checks")) {
+      atReplacement = await finishedAt();
+      await made.service.replaceAiKey(mine.page);
+    }
+    return rows;
+  };
+  const service = createService({ ...made.db, query: query as typeof made.db.query }, {} as never, () => made.settings);
+  await service.finish(key).catch(() => {});
+  assert.notEqual(atReplacement, undefined);
+  assert.deepEqual(await finishedAt(), atReplacement);
+});
+
 test("a wrong, replaced, out of date and deleted AI key all get the same answer, and spend nothing", async () => {
   const made = await setup();
   const { service, db, calls } = made;
@@ -236,12 +259,18 @@ test("keys are never logged, not even when the database fails", async (t) => {
   const mine = await made.service.createPage("v");
   const logged: unknown[] = [];
   t.mock.method(console, "error", (...args: unknown[]) => logged.push(...args));
-  await made.db.query("alter table public.pages rename to lost");
-  const answer = await tool(made, "start_check", { request: "x" }, mine.aiKey);
-  assert.equal(answer.status, 500);
-  assert.equal((await web(made, "start", mine.aiKey, { request: "x" })).status, 500);
-  assert.ok(logged.length > 0);
-  assert.equal(JSON.stringify([logged, answer]).includes(mine.aiKey), false);
+  // An error that quotes everything, as a database error can.
+  made.db.query = async () => {
+    throw new Error(`failed for ${mine.aiKey} and ${mine.page}`);
+  };
+  const answers = [
+    await tool(made, "start_check", { request: "x" }, mine.aiKey),
+    await web(made, "start", mine.aiKey, { request: "x" }).then(async (r) => ({ status: r.status, body: await r.text() })),
+    await answer(() => made.service.readPage(mine.page)).then(async (r) => ({ status: r.status, body: await r.text() })),
+  ];
+  assert.deepEqual(answers.map((a) => a.status), [500, 500, 500]);
+  assert.equal(logged.length, 9);
+  assert.doesNotMatch(inspect([logged, answers], { depth: 9 }), /[ko]_[A-Za-z0-9_-]{43}/);
 });
 
 test("a key is no way round the visitor's limit, whoever's key it is and however many there are", async () => {
@@ -312,6 +341,7 @@ test("30 days: the key stops, its checks keep their own 30 days, then everything
   await db.query("update public.checks set expires_at = now() - interval '1 second'");
   await assert.rejects(service.readPage(mine.page), status(404));
   await assert.rejects(service.replaceAiKey(mine.page), status(404));
+  await db.query("update public.pages set key_expires_at = now() - interval '2 hours'");
   await service.createPage("v");
   assert.equal((await db.query("select id from public.pages")).length, 1);
   assert.equal((await db.query("select id from public.checks")).length, 0);

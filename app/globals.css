@@ -120,6 +120,7 @@ textarea {
 textarea::placeholder { color: #5b6880; opacity: 1; }
 
 .notice { margin: var(--s2) 0; padding-left: var(--s2); border-left: 6px solid var(--pen); max-width: 62ch; }
+.notice p + p { margin-top: var(--s1); }
 .notice details { margin-top: 0.25rem; }
 
 button, .button {
