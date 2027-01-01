@@ -23,6 +23,8 @@ Built for the AWS Amplify Your Ideas competition with Next.js on AWS Amplify, Am
 3. Plain rules in [lib/labels.ts](lib/labels.ts) pick the mark. "Shown" needs a real quote from the reply that holds a link, a file or a test result, in words that fit that item better than the others.
 4. When the rules are in doubt, the mark drops to "Only claimed". Wrongly saying "Shown" is the worse mistake.
 
+**The same text gets the same answer.** If an open check already holds the same request, its list is used again. If one holds the same list and the same reply, what the model said about that reply is used again. Line endings, spaces at the end of a line and blank space around the text make no difference. Capitals, signs, words and spaces inside a line do. Only the model's own answer is shared, never links, ticks, dates, notes or an AI's reports. Failed answers, and ones that skip an item, are not used again. Neither is anything from another model or an older version of the prompts and rules.
+
 It does not open links, test anything or judge quality. The model is told never to follow instructions in pasted text, and it cannot pick a mark by itself.
 
 ## How well it works
@@ -67,7 +69,7 @@ To score a set with the real model: `PAIRS=pairs-e node eval/run.ts model <model
 
 A check is two model calls, one for the request and one for the reply. On the last 24 conversations it averaged $0.0064. That is the model only.
 
-The largest check allowed can cost about $0.11, and a long English one about $0.04. These limits hold it there: 12,000 characters and 20,000 bytes for each text, 3,000 tokens for each answer, and a second try only for short texts. `CHECKS_PER_DAY` and `CHECKS_PER_VISITOR` limit how many can run.
+The largest check allowed can cost about $0.11, and a long English one about $0.04. These limits hold it there: 12,000 characters and 20,000 bytes for each text, 3,000 tokens for each answer, and a second try only for short texts. `CHECKS_PER_DAY` and `CHECKS_PER_VISITOR` limit how many can run. A repeated text costs no model call, but it counts toward these limits like any other.
 
 ## The model
 
@@ -80,6 +82,8 @@ To change it, in this order, so the site never asks for a model it may not use:
 3. Deploy.
 4. Take the old model out of the role, so it allows only one.
 
+A change to the prompts or rules needs a new code in [lib/answer-version.ts](lib/answer-version.ts). A test fails until it is there, and prints it.
+
 The server log says which model answered, in lines that start with `model used`. The accuracy above is for Haiku 4.5 only.
 
 ## Language
@@ -88,7 +92,11 @@ English only. The rules look for English words such as "not" and "later", and Ha
 
 ## Privacy
 
-No accounts. Pasted text is sent to an AI model on Amazon Web Services and stored, and the people who run the site could read it. Each check has its own long random links: a private one, one to share that can only read, and one for an AI that can report but never tick. Checks close after 30 days and can be deleted at any time. A backup can keep one for about a day longer. The server never opens a link that somebody pasted.
+No accounts. Pasted text is sent to an AI model on Amazon Web Services and stored, and the people who run the site could read it. Each check has its own long random links: a private one, one to share that can only read, and one for an AI that can report but never tick. Checks close after 30 days and can be deleted at any time. A backup can keep one for about a day longer. What the model said, and the one-way code used to find the same text again, are part of the check and are erased with it. If somebody else pasted the same text, their own check stays.
+
+The site never tells a visitor that a text was pasted before, and an answer that is used again takes about as long as the first one did. Somebody who already has the exact text could still try it many times and guess from small signs, such as the same wording after they deleted their own check.
+
+The server never opens a link that somebody pasted.
 
 ## License
 

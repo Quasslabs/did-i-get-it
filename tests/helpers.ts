@@ -27,8 +27,13 @@ export async function setup(options: Partial<Settings> & { items?: string[]; fin
     items: options.items ?? ["Add a contact form", "Make the logo link to the home page", "Change the phone number"],
     findings: options.findings ?? [],
     fail: false,
+    // Answers are reused only for a model that says which version it is.
+    version: undefined as string | undefined,
   };
   const model: Model = {
+    get version() {
+      return plan.version;
+    },
     async listItems() {
       calls.list += 1;
       if (plan.fail) throw new Error("model down");

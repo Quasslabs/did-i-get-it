@@ -282,7 +282,7 @@ test("the public data API can reach none of the tables", async () => {
   const rows = await db.query(
     "select relname, relrowsecurity, relacl from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'",
   );
-  assert.equal(rows.length, 4);
+  assert.equal(rows.length, 5);
   for (const r of rows) assert.deepEqual([r.relrowsecurity, r.relacl], [true, null], String(r.relname));
   assert.equal((await db.query("select * from pg_policies where schemaname = 'public'")).length, 0);
 });

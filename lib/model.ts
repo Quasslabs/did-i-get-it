@@ -1,5 +1,6 @@
 import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
 import { z } from "zod";
+import { ANSWER_VERSION } from "./answer-version.ts";
 import { usesWordsFrom, type Finding } from "./labels.ts";
 
 // The model is this one setting, AI_MODEL_ID. The environment's role must allow the same model:
@@ -23,6 +24,9 @@ export type Usage = { inputTokens: number; outputTokens: number };
 export type ListedItem = { text: string; howToCheck: string };
 
 export interface Model {
+  // The model's id and the version of the prompts and rules. Answers are reused only within one
+  // version, and never for a model that gives none.
+  readonly version?: string;
   listItems(request: string): Promise<ListedItem[]>;
   matchReply(items: string[], reply: string): Promise<Finding[]>;
 }
@@ -161,6 +165,8 @@ export function bedrockModel(send?: Send, modelId = MODEL_ID, usage?: Usage): Mo
   }
 
   return {
+    version: `${modelId}|${ANSWER_VERSION}`,
+
     async listItems(request) {
       const { items, isEnglish } = await ask(itemsAsked, itemsAccepted, "list_items", LIST_PROMPT, { request });
       if (isEnglish === false && !hasEverydayEnglish(request)) throw new NotEnglishError("The request is not in English.");
