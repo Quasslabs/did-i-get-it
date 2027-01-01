@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { inspect } from "node:util";
 import { aiRoute } from "../lib/ai.ts";
 import { answer, personalKey } from "../lib/http.ts";
@@ -406,4 +407,126 @@ test("the setup text holds the AI key in every form", () => {
     headers: { Authorization: `Bearer ${key}` },
   });
   assert.ok(made.curl.includes(`${BASE}/api/ai/start`) && made.curl.includes(`Bearer ${key}`));
+});
+
+// The personal key together with answers that are used again.
+const REQUEST = "Please add a contact form, link the logo and change the phone number.";
+
+async function versioned(options: Parameters<typeof setup>[0] = {}) {
+  const made = await setup(options);
+  made.plan.version = "model-1|rules-1";
+  const count = async (table: string) => (await made.db.query(`select count(*)::int as n from public.${table}`))[0].n;
+  return { ...made, count };
+}
+
+test("a check started with a personal key uses a saved answer, and gives one, across people", async () => {
+  const { service, calls, plan } = await versioned();
+  const ana = await service.createPage("a");
+  const ben = await service.createPage("b");
+  const one = await service.startForAgent(REQUEST, "a", ana.aiKey);
+  plan.items = ["Something else"];
+  const two = await service.startForAgent(REQUEST, "b", ben.aiKey);
+  const { key } = await service.startForPerson(REQUEST, "c");
+  assert.deepEqual(two.items, one.items);
+  assert.deepEqual((await service.read(key)).items.map((i) => i.text), one.items.map((i) => i.text));
+  assert.equal(calls.list, 1);
+  // Only the model's list is shared. Each page holds its own check and nothing else.
+  await service.report(one.key, { item: 1, status: "done", evidence: "https://example.com/private" });
+  const [mine] = (await service.readPage(ana.page)).checks;
+  const other = await service.readPage(ben.page);
+  assert.equal(other.checks.length, 1);
+  assert.notEqual(other.checks[0].id, mine.id);
+  assert.equal(other.checks[0].counts["Not mentioned"], 3);
+  await assert.rejects(service.read(`${ben.page}.${mine.id}`), status(404));
+});
+
+test("a saved answer still counts for the visitor, for the key and for everyone", async () => {
+  const { service, calls, db, settings } = await versioned({ checksPerVisitor: 1 });
+  const mine = await service.createPage("v");
+  await service.startForAgent(REQUEST, "1.1.1.1", mine.aiKey);
+  await service.startForAgent(REQUEST, "2.2.2.2", mine.aiKey);
+  assert.equal(calls.list, 1);
+  assert.equal((await db.query("select used from public.usage where who = 'total'"))[0].used, 2);
+  await assert.rejects(service.startForAgent(REQUEST, "3.3.3.3", mine.aiKey), /This AI key has used/);
+  const two = await service.createPage("v");
+  await service.startForAgent(REQUEST, "1.1.1.1", two.aiKey);
+  await assert.rejects(service.startForAgent(REQUEST, "1.1.1.1", two.aiKey), /This internet connection has used/);
+  settings.checksPerDay = 1;
+  await assert.rejects(service.startForAgent(REQUEST, "4.4.4.4", two.aiKey), /for everyone are used up/);
+  assert.equal(calls.list, 1);
+});
+
+test("a wrong key learns nothing from a saved answer", async () => {
+  const { service, db } = await versioned();
+  await service.startForPerson(REQUEST, "a");
+  await db.query("update public.checks set list_ms = 3000");
+  const from = performance.now();
+  await assert.rejects(service.startForAgent(REQUEST, "b", `k_${"A".repeat(43)}`), status(401));
+  assert.ok(performance.now() - from < 2000, "refused before the saved answer was looked for");
+});
+
+test("a key replaced or deleted while a saved answer waits its turn puts nothing on the page", async () => {
+  for (const change of ["replaceAiKey", "deletePage"] as const) {
+    const { service, db, count, calls } = await versioned();
+    await service.startForPerson(REQUEST, "a");
+    await db.query("update public.checks set list_ms = 600");
+    const mine = await service.createPage("v");
+    const work = assert.rejects(service.startForAgent(REQUEST, "v", mine.aiKey), status(401));
+    await sleep(100);
+    await service[change](mine.page);
+    await work;
+    assert.equal(await count("checks"), 1);
+    assert.equal(calls.list, 1);
+  }
+});
+
+test("deleting a page, or its 30 days ending, erases its saved answers and nobody else's", async () => {
+  for (const end of ["delete", "sweep"]) {
+    const { service, db, count, calls, plan } = await versioned();
+    const mine = await service.createPage("v");
+    await service.startForAgent(REQUEST, "v", mine.aiKey);
+    // Nobody can paste a reply on such a check today. If one ever holds a reading, it goes too.
+    await db.query("insert into public.readings select id, 'code', '[]', 1 from public.checks");
+    const other = await service.startForPerson("Another request", "a");
+    await db.query("insert into public.readings select id, 'other', '[]', 1 from public.checks where page_id is null");
+    if (end === "delete") await service.deletePage(mine.page);
+    else {
+      await db.query("update public.checks set expires_at = now() - interval '1 second' where page_id is not null");
+      await db.query("update public.pages set key_expires_at = now() - interval '2 hours'");
+      await service.createPage("z");
+      await assert.rejects(service.readPage(mine.page), status(404));
+    }
+    assert.deepEqual([await count("checks"), await count("items"), await count("readings")], [1, 3, 1], end);
+    assert.equal((await service.read(other.key)).request, "Another request");
+    // The saved list went with the page, so the same request is read by the model again.
+    plan.items = ["Something else"];
+    const { items } = await service.startForAgent(REQUEST, "v");
+    assert.deepEqual(items.map((i) => i.text), ["Something else"]);
+    assert.equal(calls.list, 3);
+  }
+});
+
+test("locks are taken in one order: the page, then the answer, then the check", async () => {
+  // The database in these tests runs one transaction at a time, so the order is checked here.
+  const { db, plan, settings } = await versioned();
+  const said: string[] = [];
+  const watched: typeof db = {
+    query: db.query,
+    transaction: (work) =>
+      db.transaction((query) => work((sql, params) => (said.push(sql), query(sql, params)))),
+  };
+  const model = { version: plan.version, listItems: async () => [{ text: "Add form", howToCheck: "Look." }], matchReply: async () => [] };
+  const service = createService(watched, model, () => settings);
+  const order = (...parts: string[]) => {
+    const at = parts.map((part) => said.findIndex((sql) => sql.includes(part)));
+    assert.ok(at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1])), `${parts}: ${at}`);
+    said.length = 0;
+  };
+  const mine = await service.createPage("v");
+  said.length = 0;
+  await service.startForAgent("Add form", "v", mine.aiKey);
+  order("from public.pages where ai_hash = $1 and key_expires_at > now() for update", "pg_advisory_xact_lock", "where list_code = $1", "insert into public.checks");
+  await service.replaceAiKey(mine.page);
+  assert.equal(said.some((sql) => sql.includes("pg_advisory")), false);
+  order("update public.pages", "update public.checks");
 });
