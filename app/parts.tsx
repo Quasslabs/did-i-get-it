@@ -37,12 +37,12 @@ export function Box({ mark }: { mark: Mark }) {
   );
 }
 
-const ORDER: Mark[] = ["Shown", "Only claimed", "Not finished", "Not mentioned", "You checked it"];
+export const MARKS: Mark[] = ["Shown", "Only claimed", "Not finished", "Not mentioned", "You checked it"];
 
 export function Legend() {
   return (
     <ul className="legend">
-      {ORDER.map((mark) => (
+      {MARKS.map((mark) => (
         <li key={mark}>
           <span className="box">
             <Box mark={mark} />

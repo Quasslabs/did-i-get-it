@@ -7,4 +7,7 @@ export const LIMITS = {
   note: 500,
   repliesPerCheck: 5,
   reportsPerCheck: 300,
+  // Personal AI keys made in one day, by one visitor and by everyone.
+  keysPerVisitor: 3,
+  keysPerDay: 500,
 };

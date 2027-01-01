@@ -94,4 +94,5 @@ export const sample: State = {
   items,
   canCheck: false,
   canDelete: false,
+  onPage: false,
 };

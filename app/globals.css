@@ -120,6 +120,7 @@ textarea {
 textarea::placeholder { color: #5b6880; opacity: 1; }
 
 .notice { margin: var(--s2) 0; padding-left: var(--s2); border-left: 6px solid var(--pen); max-width: 62ch; }
+.notice p + p { margin-top: var(--s1); }
 .notice details { margin-top: 0.25rem; }
 
 button, .button {
@@ -190,9 +191,19 @@ details[open] > summary { margin-bottom: var(--s1); }
 
 .key { display: block; padding: 0.6rem; background: var(--bg-deep); overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 0.9rem; white-space: pre-wrap; }
 
+/* The AI key with its setup, and the list on a private page. */
+.setup > * + * { margin-top: var(--s1); }
+.setup h3 { font-size: 1.15rem; margin-top: var(--s3); }
+.mine { padding: var(--s3) 0; border-bottom: 1px solid var(--rule-soft); }
+.mine h2 { font-size: 1.15rem; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.counts { list-style: none; display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); padding: 0; margin-top: var(--s1); }
+.counts li { display: flex; align-items: center; gap: 0.4rem; }
+.counts .none { color: var(--text-soft); }
+.counts .box { width: 1.4rem; height: 1.4rem; flex: none; }
+
 ul.legend { display: grid; gap: var(--s2); padding: 0; list-style: none; }
 .marks { display: grid; gap: var(--s2); padding-bottom: var(--s5); }
-#result:focus { outline: none; }
+#result:focus, .update:focus { outline: none; }
 .legend li { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); gap: var(--s2); align-items: start; }
 .legend .box { width: 2.25rem; height: 2.25rem; }
 

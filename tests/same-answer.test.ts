@@ -104,7 +104,7 @@ test("nothing of another check comes along: not its links, ticks, dates, notes o
     assert.ok(new Date(read[date]).getTime() - new Date(old[date]).getTime() > 8 * 86_400_000);
   }
   const all = JSON.stringify(read);
-  for (const secret of [first, keys!.agent, keys!.view, "PRIVATE", "example.com/private"]) assert.equal(all.includes(secret), false);
+  for (const secret of [first, keys!.agent!, keys!.view, "PRIVATE", "example.com/private"]) assert.equal(all.includes(secret), false);
   // Nor does a visitor get any field that says an answer was used before.
   assert.deepEqual(Object.keys(read), Object.keys(old));
 });

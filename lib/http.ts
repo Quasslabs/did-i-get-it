@@ -31,6 +31,16 @@ export async function readBody(request: Request): Promise<Record<string, unknown
 export const bearer = (request: Request) =>
   /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
 
+// The personal AI key, when a caller sends one. A check's own key in this header means what it
+// always did. Anything else is treated as a personal key, so a mistyped one is refused and never
+// quietly starts a check that is on nobody's page.
+export function personalKey(request: Request): string | undefined {
+  const header = request.headers.get("authorization")?.trim();
+  if (!header) return undefined;
+  const token = bearer(request);
+  return token && /^[pva]_/.test(token) ? undefined : (token ?? header);
+}
+
 // CloudFront writes this header itself and replaces one a caller sends (checked on the live
 // site on 2026-12-29). X-Forwarded-For is not used: there, callers can add entries, and the last
 // one is AWS's own. Without the header everyone shares one allowance, which is the safe side.

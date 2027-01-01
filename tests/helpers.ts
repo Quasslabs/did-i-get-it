@@ -27,6 +27,8 @@ export async function setup(options: Partial<Settings> & { items?: string[]; fin
     items: options.items ?? ["Add a contact form", "Make the logo link to the home page", "Change the phone number"],
     findings: options.findings ?? [],
     fail: false,
+    // Something that happens while the model is reading.
+    during: undefined as (() => Promise<unknown>) | undefined,
     // Answers are reused only for a model that says which version it is.
     version: undefined as string | undefined,
   };
@@ -36,6 +38,7 @@ export async function setup(options: Partial<Settings> & { items?: string[]; fin
     },
     async listItems() {
       calls.list += 1;
+      await plan.during?.();
       if (plan.fail) throw new Error("model down");
       return plan.items.map((text) => ({ text, howToCheck: "Look at it." }));
     },

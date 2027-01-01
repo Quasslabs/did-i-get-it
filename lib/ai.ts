@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { answer, bearer, readBody, visitorOf } from "./http.ts";
+import { answer, bearer, personalKey, readBody, visitorOf } from "./http.ts";
 import { ServiceError, type Service, type State } from "./service.ts";
 
 // The things an AI can do. The MCP server and the plain web API both call these.
@@ -43,15 +43,17 @@ const forAgent = (s: State) => ({
   })),
 });
 
-export function aiActions(service: Service, origin: string, visitor: string) {
+export function aiActions(service: Service, origin: string, visitor: string, aiKey?: string) {
   return {
     async start(input: z.infer<typeof inputs.start>) {
-      const { key, view, items } = await service.startForAgent(input.request, visitor);
+      const { key, view, items } = await service.startForAgent(input.request, visitor, aiKey);
       return {
         key,
         page: pageLink(origin, view),
         items,
-        next: "Report every item with report_item, then call finish_check and give the person the page link. Keep the key to yourself. If the person wants this check erased, call delete_check: their link cannot delete it.",
+        next: aiKey
+          ? "Report every item with report_item and the key given here, then call finish_check. Tell the person this check is on their private page, where they can tick boxes and delete it. The page link given here is a copy that can only be read. Keep the key to yourself."
+          : "Report every item with report_item, then call finish_check and give the person the page link. Keep the key to yourself. If the person wants this check erased, call delete_check: their link cannot delete it.",
       };
     },
     report: (key: unknown, input: z.infer<typeof inputs.report>) => service.report(key, input),
@@ -79,7 +81,7 @@ function parse<T extends z.ZodType>(shape: T, body: unknown): z.infer<T> {
 export function aiRoute(service: Service, action: "start" | "report" | "finish" | "get" | "delete") {
   return (request: Request) =>
     answer(async () => {
-      const ai = aiActions(service, siteOrigin(), visitorOf(request.headers));
+      const ai = aiActions(service, siteOrigin(), visitorOf(request.headers), personalKey(request));
       const key = bearer(request);
       switch (action) {
         case "start":
