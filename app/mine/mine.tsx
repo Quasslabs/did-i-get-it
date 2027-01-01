@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Page } from "../../lib/service.ts";
 import { AiKey } from "../ai-key.tsx";
-import { call, keyInAddress, messageOf, stillAt } from "../call.ts";
+import { call, keyInAddress, messageOf, sameVisit } from "../call.ts";
 import { Box, MARKS } from "../parts.tsx";
 import { CopyButton } from "../slip.tsx";
 
@@ -20,15 +20,16 @@ export function Mine() {
 
   const load = useCallback(async () => {
     const found = keyInAddress();
+    const still = sameVisit(found);
     setKey(found);
     setError("");
     setBusy("load");
     try {
       const answer = await call<Page>("/api/mine", { key: found || "none" });
-      if (!stillAt(found)) return;
+      if (!still()) return;
       setPage(answer);
     } catch (e) {
-      if (!stillAt(found)) return;
+      if (!still()) return;
       setError(messageOf(e));
     }
     setBusy("");
@@ -46,15 +47,16 @@ export function Mine() {
     return () => window.removeEventListener("hashchange", change);
   }, [load]);
 
-  async function run(what: string, work: () => Promise<void>) {
+  async function run(what: string, work: (still: () => boolean) => Promise<void>) {
+    const still = sameVisit(key);
     setBusy(what);
     setError("");
     try {
-      await work();
+      await work(still);
     } catch (e) {
-      if (stillAt(key)) setError(messageOf(e));
+      if (still()) setError(messageOf(e));
     }
-    if (stillAt(key)) setBusy("");
+    if (still()) setBusy("");
   }
 
   if (gone) {
@@ -166,12 +168,12 @@ export function Mine() {
             disabled={busy !== ""}
             onClick={() => {
               if (!window.confirm("Replace the AI key? The old one stops working at once.")) return;
-              void run("replace", async () => {
+              void run("replace", async (still) => {
                 const { aiKey } = await call<{ aiKey: string }>("/api/mine/key", { method: "POST", key });
-                if (!stillAt(key)) return;
+                if (!still()) return;
                 setNewKey(aiKey);
                 const answer = await call<Page>("/api/mine", { key });
-                if (stillAt(key)) setPage(answer);
+                if (still()) setPage(answer);
               });
             }}
           >
@@ -197,9 +199,9 @@ export function Mine() {
             disabled={busy !== ""}
             onClick={() => {
               if (!window.confirm("Delete this page and every check on it for good?")) return;
-              void run("delete", async () => {
+              void run("delete", async (still) => {
                 await call("/api/mine", { method: "DELETE", key });
-                if (stillAt(key)) setGone(true);
+                if (still()) setGone(true);
               });
             }}
           >

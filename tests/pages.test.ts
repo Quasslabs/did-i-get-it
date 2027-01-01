@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { inspect } from "node:util";
+import { sameVisit } from "../app/call.ts";
 import { aiRoute } from "../lib/ai.ts";
 import { answer, personalKey } from "../lib/http.ts";
 import { mcpRoute } from "../lib/mcp.ts";
@@ -342,9 +343,12 @@ test("30 days: the key stops, its checks keep their own 30 days, then everything
   await db.query("update public.checks set expires_at = now() - interval '1 second'");
   await assert.rejects(service.readPage(mine.page), status(404));
   await assert.rejects(service.replaceAiKey(mine.page), status(404));
-  await db.query("update public.pages set key_expires_at = now() - interval '2 hours'");
+  // The page itself is erased an hour late, in case a check was being saved at that very moment.
   await service.createPage("v");
-  assert.equal((await db.query("select id from public.pages")).length, 1);
+  assert.equal((await db.query("select id from public.pages")).length, 2);
+  await db.query("update public.pages set key_expires_at = now() - interval '2 hours' where key_expires_at < now()");
+  await service.createPage("v");
+  assert.equal((await db.query("select id from public.pages")).length, 2);
   assert.equal((await db.query("select id from public.checks")).length, 0);
 });
 
@@ -529,6 +533,14 @@ test("locks are taken in one order: the page, then the answer, then the check", 
   await service.replaceAiKey(mine.page);
   assert.equal(said.some((sql) => sql.includes("pg_advisory")), false);
   order("update public.pages", "update public.checks");
+
+  // An AI's report and finish hold the check, so a key replaced at that moment comes first or waits.
+  const { key } = await service.startForAgent("Add form", "v");
+  said.length = 0;
+  await service.report(key, { item: 1, status: "done" });
+  order("where agent_hash = $1 and expires_at > now() for update", "update public.items");
+  await service.finish(key);
+  order("where agent_hash = $1 and expires_at > now() for update", "set finished_at");
 });
 
 test("review L2: a check on a private page has a link to share that can only read", async () => {
@@ -579,4 +591,29 @@ test("the 401 says what to do, and is never kept by a cache", async () => {
     (await response.json()).error.message,
     /Send your key as "Authorization: Bearer k_\.\.\.", or remove that header if you have no personal key\.$/,
   );
+});
+
+test("an answer counts only for the visit that asked for it, not for a later visit to the same address", () => {
+  const listeners: (() => void)[] = [];
+  const location = { hash: "#a" };
+  const window = { location, addEventListener: (_: string, heard: () => void) => listeners.push(heard) };
+  Object.assign(globalThis, { window });
+  const go = (hash: string) => {
+    location.hash = hash;
+    for (const heard of listeners) heard();
+  };
+  try {
+    const first = sameVisit("a");
+    assert.equal(first(), true);
+    assert.equal(sameVisit("b")(), false);
+    // The address changes a moment before the browser says so.
+    location.hash = "#b";
+    assert.equal(first(), false);
+    go("#b");
+    go("#a");
+    assert.equal(first(), false);
+    assert.equal(sameVisit("a")(), true);
+  } finally {
+    Reflect.deleteProperty(globalThis, "window");
+  }
 });

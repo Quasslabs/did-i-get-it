@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { LIMITS } from "../../lib/limits.ts";
 import type { State } from "../../lib/service.ts";
 import { aiInstructions } from "../../lib/words.ts";
-import { call, keyInAddress, messageOf, stillAt } from "../call.ts";
+import { call, keyInAddress, messageOf, sameVisit } from "../call.ts";
 import { CopyButton, Slip, Source } from "../slip.tsx";
 
 export function Check() {
@@ -20,6 +20,7 @@ export function Check() {
   // Another link in the same tab is another check, so nothing of the last one stays.
   const load = useCallback(async () => {
     const found = keyInAddress();
+    const still = sameVisit(found);
     setKey(found);
     setState(null);
     setError("");
@@ -28,9 +29,9 @@ export function Check() {
     setGone(false);
     try {
       const answer = await call<State>("/api/check", { key: found || "none" });
-      if (stillAt(found)) setState(answer);
+      if (still()) setState(answer);
     } catch (e) {
-      if (stillAt(found)) setError(messageOf(e));
+      if (still()) setError(messageOf(e));
     }
   }, []);
   useEffect(() => {
@@ -42,17 +43,18 @@ export function Check() {
   // True when it worked, false when it did not, and nothing when another check is open by now.
   async function run(what: string, work: (key: string) => Promise<State>): Promise<boolean | undefined> {
     const asked = key!;
+    const still = sameVisit(asked);
     setBusy(what);
     setError("");
     setReplyFailed(what === "reply");
     try {
       const answer = await work(asked);
-      if (!stillAt(asked)) return;
+      if (!still()) return;
       setState(answer);
       setBusy("");
       return true;
     } catch (e) {
-      if (!stillAt(asked)) return;
+      if (!still()) return;
       setError(messageOf(e));
       setBusy("");
       return false;
@@ -172,8 +174,9 @@ export function Check() {
                   const ok = await run("tick", (key) => call<State>("/api/check/items", { method: "POST", key, body }));
                   // The item may have changed, so show what is there now and keep the message.
                   if (ok === false) {
+                    const still = sameVisit(key!);
                     const now = await call<State>("/api/check", { key: key! }).catch(() => null);
-                    if (now && stillAt(key!)) setState(now);
+                    if (now && still()) setState(now);
                   }
                 }
               : undefined
@@ -247,15 +250,16 @@ export function Check() {
               onClick={async () => {
                 if (!window.confirm("Delete this check for good?")) return;
                 const asked = key!;
+                const still = sameVisit(asked);
                 setBusy("delete");
                 setError("");
                 setReplyFailed(false);
                 try {
                   await call("/api/check", { method: "DELETE", key: asked });
-                  if (!stillAt(asked)) return;
+                  if (!still()) return;
                   setGone(true);
                 } catch (e) {
-                  if (!stillAt(asked)) return;
+                  if (!still()) return;
                   setError(messageOf(e));
                 }
                 setBusy("");

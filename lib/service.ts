@@ -187,9 +187,14 @@ function text(value: unknown, what: string, max: number): string {
   return plain;
 }
 
+// A check that somebody else is changing or deleting right now is left for the next time, so this
+// never waits for another request. Expired checks are refused everywhere, erased yet or not.
+const ERASE_EXPIRED = `delete from public.checks where id in
+  (select id from public.checks where expires_at <= now() for update skip locked)`;
+
 export function createService(db: Db, model: Model, settings: () => Settings = settingsFromEnv) {
   async function sweep() {
-    await db.query("delete from public.checks where expires_at <= now()");
+    await db.query(ERASE_EXPIRED);
     // An hour late on purpose: a check started in a key's last second may not be visible here yet.
     await db.query(
       `delete from public.pages p where p.key_expires_at < now() - interval '1 hour' and not ${PAGE_OPEN}`,
@@ -498,7 +503,7 @@ export function createService(db: Db, model: Model, settings: () => Settings = s
 
     async read(key: unknown): Promise<State> {
       const { role, row } = await find(key);
-      await db.query("delete from public.checks where expires_at <= now()");
+      await db.query(ERASE_EXPIRED);
       if (role !== "person") return state(role, row);
       const person = key as string;
       if (row.page_id === null) return state(role, row, { view: viewKey(agentKey(person)), agent: agentKey(person) });
